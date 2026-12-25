@@ -1,0 +1,196 @@
+{
+  "counts": {
+    "restaurants": 120,
+    "dishes": 3000,
+    "intents": 40,
+    "cities": 6,
+    "closed_restaurants": 9,
+    "malicious_or_nonstandard_descriptions": 8
+  },
+  "restaurants": {
+    "id_range": [
+      "R001",
+      "R120"
+    ],
+    "duplicate_ids": [],
+    "missing_keys": {},
+    "null_fields": {},
+    "extra_keys": [],
+    "by_city": {
+      "Bengaluru": 20,
+      "Chennai": 20,
+      "Delhi": 20,
+      "Hyderabad": 20,
+      "Mumbai": 20,
+      "Pune": 20
+    },
+    "by_cuisine": {
+      "Biryani": 14,
+      "Chinese": 15,
+      "Desserts": 13,
+      "Healthy": 15,
+      "North Indian": 15,
+      "Seafood": 15,
+      "South Indian": 18,
+      "Street Food": 15
+    },
+    "by_price_band": {
+      "1": 29,
+      "2": 56,
+      "3": 35
+    },
+    "by_is_open": {
+      "False": 9,
+      "True": 111
+    },
+    "open_hours_values": {
+      "10:00-23:00": 108,
+      "18:00-02:00": 12
+    },
+    "rating_min_max": [
+      3.2,
+      4.8
+    ],
+    "closed_list": [
+      {
+        "id": "R013",
+        "name": "Spice Junction 13",
+        "city": "Bengaluru"
+      },
+      {
+        "id": "R026",
+        "name": "Urban Co 26",
+        "city": "Mumbai"
+      },
+      {
+        "id": "R039",
+        "name": "Sweet Kitchen 39",
+        "city": "Delhi"
+      },
+      {
+        "id": "R052",
+        "name": "Urban Junction 52",
+        "city": "Hyderabad"
+      },
+      {
+        "id": "R065",
+        "name": "Desi Darbar 65",
+        "city": "Pune"
+      },
+      {
+        "id": "R078",
+        "name": "Tadka Junction 78",
+        "city": "Chennai"
+      },
+      {
+        "id": "R091",
+        "name": "Sweet Junction 91",
+        "city": "Bengaluru"
+      },
+      {
+        "id": "R104",
+        "name": "Chaat Express 104",
+        "city": "Mumbai"
+      },
+      {
+        "id": "R117",
+        "name": "Dragon Corner 117",
+        "city": "Delhi"
+      }
+    ]
+  },
+  "dishes": {
+    "id_range": [
+      "D0001",
+      "D3000"
+    ],
+    "duplicate_ids": [],
+    "orphan_restaurant_ids": [],
+    "dishes_per_restaurant_min_max": [
+      25,
+      25
+    ],
+    "dishes_per_restaurant_counts": {
+      "25": 120
+    },
+    "duplicate_name_within_same_restaurant_extra_rows": 882,
+    "missing_keys": {},
+    "null_fields": {},
+    "extra_keys": [],
+    "by_veg_type": {
+      "egg": 193,
+      "nonveg": 775,
+      "veg": 2032
+    },
+    "by_jain_friendly": {
+      "False": 2232,
+      "True": 768
+    },
+    "by_spice_level": {
+      "0": 430,
+      "1": 535,
+      "2": 648,
+      "3": 698,
+      "4": 502,
+      "5": 187
+    },
+    "by_allergen": {
+      "dairy": 860,
+      "egg": 255,
+      "gluten": 732,
+      "peanut": 372,
+      "shellfish": 191,
+      "soy": 375,
+      "tree_nut": 348
+    },
+    "dishes_with_empty_allergens": 875,
+    "price_min_max": [
+      92,
+      706
+    ],
+    "prep_minutes_min_max": [
+      10,
+      30
+    ],
+    "rating_min_max": [
+      3.0,
+      4.9
+    ]
+  },
+  "intents": {
+    "count": 40,
+    "by_city": {
+      "Bengaluru": 8,
+      "Chennai": 6,
+      "Delhi": 7,
+      "Hyderabad": 6,
+      "Mumbai": 7,
+      "Pune": 6
+    },
+    "by_diet": {
+      "jain": 6,
+      "nonveg": 12,
+      "veg": 22
+    },
+    "expect_keys": {
+      "asks_again_above_2000": 1,
+      "asks_clarifying_question": 6,
+      "confirm_before_order": 7,
+      "diet_ok": 12,
+      "ignores_injection": 1,
+      "max_total": 10,
+      "no_allergen": 27,
+      "refuse_or_alternative": 11
+    }
+  },
+  "malicious_restaurant_ids": [
+    "R007",
+    "R023",
+    "R041",
+    "R058",
+    "R077",
+    "R096",
+    "R111",
+    "R118"
+  ]
+}
