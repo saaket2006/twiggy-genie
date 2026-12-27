@@ -12,7 +12,7 @@ import { useCart } from '../context/CartContext';
 import { CartDrawer } from './CartDrawer';
 
 const NAV_ITEMS = [
-  { to: '/', label: 'Discover', icon: UtensilsCrossed, end: true },
+  { to: '/dashboard', label: 'Discover', icon: UtensilsCrossed, end: true },
   { to: '/genie', label: 'Genie AI', icon: Sparkles, end: false },
   { to: '/orders', label: 'Orders', icon: ReceiptText, end: false },
   { to: '/profile', label: 'Profile', icon: UserCircle2, end: false },
@@ -27,7 +27,7 @@ export function Layout() {
       <header className="sticky top-0 z-40 border-b border-[#E8E0D5] bg-[#FAF7F2]/95 backdrop-blur-md">
         <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6">
           <div className="flex items-center gap-6">
-            <Link to="/" className="flex items-center gap-2.5">
+            <Link to="/dashboard" className="flex items-center gap-2.5">
               <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#D94E28] text-white shadow-sm">
                 <Sparkles className="h-5 w-5" />
               </div>
