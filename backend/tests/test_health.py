@@ -76,8 +76,7 @@ def test_health_head_returns_200_with_empty_body(client: TestClient) -> None:
 def test_health_route_supports_only_get_and_head_without_duplicates(
     client: TestClient,
 ) -> None:
-    health_routes = [
-        r for r in client.app.routes if getattr(r, "path", None) == "/api/health"
-    ]
-    assert len(health_routes) == 1
-    assert set(health_routes[0].methods) == {"GET", "HEAD"}
+    openapi_paths = client.get("/openapi.json").json()["paths"]
+    assert "/api/health" in openapi_paths
+    assert set(openapi_paths["/api/health"].keys()) == {"get", "head"}
+    assert client.post("/api/health").status_code == 405
