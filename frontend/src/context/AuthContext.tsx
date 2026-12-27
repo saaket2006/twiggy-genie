@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { api, getStoredToken, setStoredToken } from '../lib/api';
+import { api, getStoredToken, onUnauthorized, setStoredToken } from '../lib/api';
 import type {
   EvalTokenPayload,
   LoginPayload,
@@ -89,12 +89,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [applyToken]
   );
 
+  useEffect(() => {
+    return onUnauthorized(() => {
+      setToken(null);
+      setUser(null);
+      setLoading(false);
+    });
+  }, []);
+
   const startEvalSession = useCallback(
     async (payload: EvalTokenPayload) => {
       const res = await api.evalToken(payload);
-      const nextToken = res.token || res.access_token;
-      if (!nextToken) throw new Error('Server did not return an eval token.');
-      await applyToken(nextToken, res.user);
+      if (!res.token) throw new Error('Server did not return an eval token.');
+      await applyToken(res.token);
     },
     [applyToken]
   );

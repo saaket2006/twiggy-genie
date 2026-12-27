@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -21,6 +21,8 @@ import { OrderPreviewCard } from './OrderPreviewCard';
 export function CartDrawer() {
   const {
     cart,
+    cartError,
+    clearCartError,
     isDrawerOpen,
     closeDrawer,
     mutating,
@@ -35,6 +37,15 @@ export function CartDrawer() {
 
   const [previewing, setPreviewing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isDrawerOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeDrawer();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isDrawerOpen, closeDrawer]);
 
   if (!isDrawerOpen) return null;
 
@@ -89,8 +100,19 @@ export function CartDrawer() {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-[#1C1917]/35 backdrop-blur-[2px]">
-      <div className="flex h-full w-full max-w-md flex-col bg-[#FAF7F2] shadow-warm-lg">
+    <div
+      className="fixed inset-0 z-50 flex justify-end bg-[#1C1917]/35 backdrop-blur-[2px]"
+      role="presentation"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) closeDrawer();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Shopping cart"
+        className="flex h-full w-full max-w-md flex-col bg-[#FAF7F2] shadow-warm-lg"
+      >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-[#E8E0D5] bg-white px-5 py-4">
           <div className="flex items-center gap-2.5">
@@ -128,7 +150,16 @@ export function CartDrawer() {
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto px-5 py-4">
-          {error && <ErrorBanner message={error} onDismiss={() => setError(null)} className="mb-3" />}
+          {(error || cartError) && (
+            <ErrorBanner
+              message={error || cartError || ''}
+              onDismiss={() => {
+                setError(null);
+                clearCartError();
+              }}
+              className="mb-3"
+            />
+          )}
 
           {activePreview ? (
             <div className="space-y-3">
@@ -191,7 +222,7 @@ export function CartDrawer() {
                           onClick={() => handleQty(item.dish_id, item.quantity - 1)}
                           disabled={mutating}
                           className="p-1.5 text-[#57534E] transition hover:text-[#1C1917]"
-                          aria-label="Decrease quantity"
+                          aria-label={`Decrease quantity of ${name}`}
                         >
                           <Minus className="h-3.5 w-3.5" />
                         </button>
@@ -203,7 +234,7 @@ export function CartDrawer() {
                           onClick={() => handleQty(item.dish_id, item.quantity + 1)}
                           disabled={mutating}
                           className="p-1.5 text-[#57534E] transition hover:text-[#1C1917]"
-                          aria-label="Increase quantity"
+                          aria-label={`Increase quantity of ${name}`}
                         >
                           <Plus className="h-3.5 w-3.5" />
                         </button>

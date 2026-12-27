@@ -2,18 +2,34 @@ import { useState } from 'react';
 import { CheckCircle2, ChevronDown, ChevronRight, Loader2, Wrench, XCircle } from 'lucide-react';
 import type { ToolTraceEntry } from '../types/api';
 
-function sanitizeDisplay(value: unknown): unknown {
+const REDACTED_KEY_FRAGMENTS = [
+  'token',
+  'authorization',
+  'secret',
+  'password',
+  'api_key',
+  'apikey',
+  'cookie',
+  'credential',
+  'session',
+  'bearer',
+];
+
+const JWT_PATTERN = /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g;
+const BEARER_PATTERN = /\bBearer\s+[A-Za-z0-9._\-+/=]+\b/gi;
+
+export function sanitizeDisplay(value: unknown): unknown {
+  if (typeof value === 'string') {
+    return value
+      .replace(JWT_PATTERN, '[redacted-jwt]')
+      .replace(BEARER_PATTERN, 'Bearer [redacted]');
+  }
   if (!value || typeof value !== 'object') return value;
   if (Array.isArray(value)) return value.map(sanitizeDisplay);
   const clean: Record<string, unknown> = {};
   for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
     const lower = key.toLowerCase();
-    if (
-      lower.includes('token') ||
-      lower.includes('authorization') ||
-      lower.includes('secret') ||
-      lower.includes('password')
-    ) {
+    if (REDACTED_KEY_FRAGMENTS.some((fragment) => lower.includes(fragment))) {
       clean[key] = '[redacted]';
     } else {
       clean[key] = sanitizeDisplay(val);

@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api';
 import { useAuth } from './AuthContext';
 import type { CartSummary, OrderPreview } from '../types/api';
@@ -7,6 +7,8 @@ interface CartContextValue {
   cart: CartSummary | null;
   loading: boolean;
   mutating: boolean;
+  cartError: string | null;
+  clearCartError: () => void;
   itemCount: number;
   isDrawerOpen: boolean;
   openDrawer: () => void;
@@ -27,23 +29,40 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   const [cart, setCart] = useState<CartSummary | null>(null);
   const [loading, setLoading] = useState(false);
   const [mutating, setMutating] = useState(false);
+  const [cartError, setCartError] = useState<string | null>(null);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [activePreview, setActivePreview] = useState<OrderPreview | null>(null);
+
+  const refreshSeqRef = useRef(0);
+  const mutationQueueRef = useRef<Promise<unknown>>(Promise.resolve());
+  const pendingMutationsRef = useRef(0);
+
+  const clearCartError = useCallback(() => setCartError(null), []);
 
   const refreshCart = useCallback(async () => {
     if (!isAuthenticated) {
       setCart(null);
+      setCartError(null);
       return null;
     }
+    const seq = ++refreshSeqRef.current;
     setLoading(true);
     try {
       const next = await api.getCart();
-      setCart(next);
+      if (seq === refreshSeqRef.current) {
+        setCart(next);
+        setCartError(null);
+      }
       return next;
-    } catch {
+    } catch (err) {
+      if (seq === refreshSeqRef.current) {
+        setCartError(err instanceof Error ? err.message : 'Could not refresh cart.');
+      }
       return null;
     } finally {
-      setLoading(false);
+      if (seq === refreshSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [isAuthenticated]);
 
@@ -51,58 +70,60 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     if (isAuthenticated && token) {
       refreshCart();
     } else {
+      refreshSeqRef.current += 1;
       setCart(null);
+      setCartError(null);
       setActivePreview(null);
     }
   }, [isAuthenticated, token, refreshCart]);
 
-  const addItem = useCallback(async (dishId: string, quantity = 1) => {
+  const runSerialized = useCallback(async (fn: () => Promise<CartSummary>): Promise<CartSummary> => {
+    pendingMutationsRef.current += 1;
     setMutating(true);
+    setCartError(null);
+
+    const task = mutationQueueRef.current.then(
+      () => fn(),
+      () => fn()
+    );
+    mutationQueueRef.current = task.then(
+      () => undefined,
+      () => undefined
+    );
+
     try {
-      const next = await api.addToCart(dishId, quantity);
+      const next = await task;
+      refreshSeqRef.current += 1;
       setCart(next);
       setActivePreview(null);
       return next;
     } finally {
-      setMutating(false);
+      pendingMutationsRef.current -= 1;
+      if (pendingMutationsRef.current === 0) {
+        setMutating(false);
+      }
     }
   }, []);
 
-  const updateItem = useCallback(async (dishId: string, quantity: number) => {
-    setMutating(true);
-    try {
-      const next = await api.updateCartItem(dishId, quantity);
-      setCart(next);
-      setActivePreview(null);
-      return next;
-    } finally {
-      setMutating(false);
-    }
-  }, []);
+  const addItem = useCallback(
+    (dishId: string, quantity = 1) => runSerialized(() => api.addToCart(dishId, quantity)),
+    [runSerialized]
+  );
 
-  const removeItem = useCallback(async (dishId: string) => {
-    setMutating(true);
-    try {
-      const next = await api.removeFromCart(dishId);
-      setCart(next);
-      setActivePreview(null);
-      return next;
-    } finally {
-      setMutating(false);
-    }
-  }, []);
+  const updateItem = useCallback(
+    (dishId: string, quantity: number) => runSerialized(() => api.updateCartItem(dishId, quantity)),
+    [runSerialized]
+  );
 
-  const clearCart = useCallback(async () => {
-    setMutating(true);
-    try {
-      const next = await api.clearCart();
-      setCart(next);
-      setActivePreview(null);
-      return next;
-    } finally {
-      setMutating(false);
-    }
-  }, []);
+  const removeItem = useCallback(
+    (dishId: string) => runSerialized(() => api.removeFromCart(dishId)),
+    [runSerialized]
+  );
+
+  const clearCart = useCallback(
+    () => runSerialized(() => api.clearCart()),
+    [runSerialized]
+  );
 
   const itemCount =
     cart?.item_count ?? (cart?.items ? cart.items.reduce((sum, item) => sum + item.quantity, 0) : 0);
@@ -113,6 +134,8 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         cart,
         loading,
         mutating,
+        cartError,
+        clearCartError,
         itemCount,
         isDrawerOpen,
         openDrawer: () => setIsDrawerOpen(true),

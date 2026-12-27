@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from typing import Any, Iterator
 
+import anyio
 from sqlalchemy.orm import Session
 from starlette.types import ASGIApp, Receive, Scope, Send
 
@@ -157,7 +158,7 @@ class MCPBearerAuthMiddleware:
             return
 
         try:
-            user = authenticate_bearer_token(token)
+            user = await anyio.to_thread.run_sync(authenticate_bearer_token, token)
         except PermissionError as exc:
             await _send_unauthorized(
                 send,

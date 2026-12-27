@@ -38,11 +38,20 @@ export function OrderPreviewCard({
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    const id = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(id);
-  }, []);
+    setOverrideChecked(false);
+    setError(null);
+    setPlacedOrder(null);
+    setNow(Date.now());
+  }, [preview.confirmation_id]);
 
   const expired = isExpired(preview.expires_at, now);
+
+  useEffect(() => {
+    if (expired || placedOrder) return;
+    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [expired, placedOrder, preview.expires_at]);
+
   const remaining = formatTimeRemaining(preview.expires_at, now);
   const needsEscalation =
     Boolean(preview.requires_budget_escalation) ||

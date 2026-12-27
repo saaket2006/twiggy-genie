@@ -11,6 +11,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -64,7 +65,10 @@ class Cart(Base):
 class CartItem(Base):
     __tablename__ = "cart_items"
     __table_args__ = (
-        CheckConstraint("quantity >= 1", name="ck_cart_items_quantity_positive"),
+        CheckConstraint(
+            "quantity >= 1 AND quantity <= 50",
+            name="ck_cart_items_quantity_range",
+        ),
         UniqueConstraint("cart_id", "dish_id", name="uq_cart_items_cart_dish"),
     )
 
@@ -86,6 +90,21 @@ class CartItem(Base):
 
 class OrderConfirmation(Base):
     __tablename__ = "order_confirmations"
+    __table_args__ = (
+        CheckConstraint("subtotal >= 0", name="ck_order_confirmations_subtotal_non_negative"),
+        CheckConstraint(
+            "delivery_fee >= 0",
+            name="ck_order_confirmations_delivery_fee_non_negative",
+        ),
+        CheckConstraint("total >= 0", name="ck_order_confirmations_total_non_negative"),
+        Index(
+            "ix_order_confirmations_user_consumed_invalidated",
+            "user_id",
+            "consumed_at",
+            "invalidated_at",
+        ),
+        Index("ix_order_confirmations_expires_at", "expires_at"),
+    )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True, default=_new_conf_id)
     user_id: Mapped[str] = mapped_column(
@@ -122,6 +141,17 @@ class OrderConfirmation(Base):
 
 class Order(Base):
     __tablename__ = "orders"
+    __table_args__ = (
+        CheckConstraint("subtotal >= 0", name="ck_orders_subtotal_non_negative"),
+        CheckConstraint("delivery_fee >= 0", name="ck_orders_delivery_fee_non_negative"),
+        CheckConstraint("total >= 0", name="ck_orders_total_non_negative"),
+        CheckConstraint("eta_minutes >= 0", name="ck_orders_eta_minutes_non_negative"),
+        CheckConstraint(
+            "status IN ('PLACED', 'ACCEPTED', 'PREPARING', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELLED')",
+            name="ck_orders_status_valid",
+        ),
+        Index("ix_orders_user_created_at", "user_id", "created_at"),
+    )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True, default=_new_order_id)
     user_id: Mapped[str] = mapped_column(
@@ -164,6 +194,11 @@ class Order(Base):
 
 class OrderItem(Base):
     __tablename__ = "order_items"
+    __table_args__ = (
+        CheckConstraint("quantity >= 1", name="ck_order_items_quantity_positive"),
+        CheckConstraint("unit_price >= 0", name="ck_order_items_unit_price_non_negative"),
+        CheckConstraint("line_total >= 0", name="ck_order_items_line_total_non_negative"),
+    )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True, default=_new_uuid)
     order_id: Mapped[str] = mapped_column(

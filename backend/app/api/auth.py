@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
 from app.core.database import get_db
+from app.core.rate_limit import rate_limit_auth
 from app.models import User
 from app.schemas import AuthResponse, LoginRequest, SignupRequest, UserResponse
 from app.services.auth_service import login_user, serialize_user, signup_user
@@ -14,7 +15,12 @@ from app.services.auth_service import login_user, serialize_user, signup_user
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 
-@router.post("/signup", response_model=AuthResponse, status_code=201)
+@router.post(
+    "/signup",
+    response_model=AuthResponse,
+    status_code=201,
+    dependencies=[Depends(rate_limit_auth)],
+)
 def signup(payload: SignupRequest, db: Session = Depends(get_db)) -> dict[str, object]:
     user, token = signup_user(
         db,
@@ -36,7 +42,11 @@ def signup(payload: SignupRequest, db: Session = Depends(get_db)) -> dict[str, o
     }
 
 
-@router.post("/login", response_model=AuthResponse)
+@router.post(
+    "/login",
+    response_model=AuthResponse,
+    dependencies=[Depends(rate_limit_auth)],
+)
 def login(payload: LoginRequest, db: Session = Depends(get_db)) -> dict[str, object]:
     user, token = login_user(db, email=payload.email, password=payload.password)
     return {

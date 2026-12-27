@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
+import { API_BASE } from '../lib/api';
 import {
   ALLERGEN_LABELS,
   CITIES,
@@ -48,7 +49,7 @@ export function ProfilePage() {
     setBudget(user.default_budget || 500);
   }, [user]);
 
-  const mcpUrl = `${window.location.origin}/mcp`;
+  const mcpUrl = `${API_BASE || window.location.origin}/mcp/`;
 
   function toggleAllergen(alg: string) {
     setAllergens((prev) =>
@@ -122,8 +123,9 @@ export function ProfilePage() {
 
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
-            <label className="mb-1 block text-xs font-semibold text-[#57534E]">Full name</label>
+            <label htmlFor="profile-name" className="mb-1 block text-xs font-semibold text-[#57534E]">Full name</label>
             <input
+              id="profile-name"
               type="text"
               required
               value={name}
@@ -132,8 +134,9 @@ export function ProfilePage() {
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-semibold text-[#57534E]">Email</label>
+            <label htmlFor="profile-email" className="mb-1 block text-xs font-semibold text-[#57534E]">Email</label>
             <input
+              id="profile-email"
               type="email"
               disabled
               value={user?.email || ''}
@@ -144,8 +147,9 @@ export function ProfilePage() {
 
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
-            <label className="mb-1 block text-xs font-semibold text-[#57534E]">City</label>
+            <label htmlFor="profile-city" className="mb-1 block text-xs font-semibold text-[#57534E]">City</label>
             <select
+              id="profile-city"
               value={city}
               onChange={(e) => setCity(e.target.value)}
               className="w-full rounded-xl border border-[#E8E0D5] bg-[#FAF7F2] px-3.5 py-2.5 text-sm focus:border-[#D94E28] focus:bg-white focus:outline-none"
@@ -158,10 +162,11 @@ export function ProfilePage() {
             </select>
           </div>
           <div>
-            <label className="mb-1 block text-xs font-semibold text-[#57534E]">
+            <label htmlFor="profile-budget" className="mb-1 block text-xs font-semibold text-[#57534E]">
               Default budget (₹)
             </label>
             <input
+              id="profile-budget"
               type="number"
               min={100}
               step={50}
@@ -173,10 +178,11 @@ export function ProfilePage() {
         </div>
 
         <div>
-          <label className="mb-1 block text-xs font-semibold text-[#57534E]">
+          <label htmlFor="profile-address" className="mb-1 block text-xs font-semibold text-[#57534E]">
             Delivery address
           </label>
           <input
+            id="profile-address"
             type="text"
             required
             value={address}

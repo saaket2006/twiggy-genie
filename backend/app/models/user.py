@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import DateTime, Float, Integer, String
+from sqlalchemy import CheckConstraint, DateTime, Float, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from ..core.database import Base, JSONType
@@ -21,6 +21,13 @@ def _new_uuid() -> str:
 
 class User(Base):
     __tablename__ = "users"
+    __table_args__ = (
+        CheckConstraint("default_budget >= 0", name="ck_users_default_budget_non_negative"),
+        CheckConstraint(
+            "diet IN ('veg', 'jain', 'eggetarian', 'nonveg')",
+            name="ck_users_diet_valid",
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True, default=_new_uuid)
     name: Mapped[str] = mapped_column(String(255), nullable=False)

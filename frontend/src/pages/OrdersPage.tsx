@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Loader2,
@@ -65,29 +65,60 @@ export function OrdersPage() {
     }
   }, []);
 
+  // Derive a stable serialized key of active order IDs so polling does not reset on every order update
+  const activeIdsKey = useMemo(
+    () =>
+      orders
+        .filter((o) => ACTIVE_STATUSES.has(o.status))
+        .map((o) => o.id || o.order_id)
+        .filter((id): id is string => Boolean(id))
+        .sort()
+        .join(','),
+    [orders]
+  );
+
+  const pollAbortRef = useRef<AbortController | null>(null);
+
   // Auto-poll active orders every 10s
   useEffect(() => {
-    const activeIds = orders
-      .filter((o) => ACTIVE_STATUSES.has(o.status))
-      .map((o) => o.id || o.order_id)
-      .filter(Boolean) as string[];
-    if (activeIds.length === 0) return;
+    if (!activeIdsKey) return;
+    const ids = activeIdsKey.split(',');
+    let cancelled = false;
 
     const timer = window.setInterval(async () => {
-      for (const id of activeIds) {
-        try {
-          const updated = await api.trackOrder(id);
-          setOrders((prev) =>
-            prev.map((o) => ((o.id || o.order_id) === id ? { ...o, ...updated } : o))
-          );
-        } catch {
-          // ignore transient poll failures
+      pollAbortRef.current?.abort();
+      const controller = new AbortController();
+      pollAbortRef.current = controller;
+
+      const results = await Promise.allSettled(
+        ids.map((id) => api.trackOrder(id, controller.signal))
+      );
+      if (cancelled || controller.signal.aborted) return;
+
+      const updates = new Map<string, OrderSummary>();
+      results.forEach((res, idx) => {
+        if (res.status === 'fulfilled') {
+          updates.set(ids[idx], res.value);
         }
+      });
+
+      if (updates.size > 0) {
+        setOrders((prev) =>
+          prev.map((o) => {
+            const key = o.id || o.order_id || '';
+            const updated = updates.get(key);
+            return updated ? { ...o, ...updated } : o;
+          })
+        );
       }
     }, 10000);
 
-    return () => window.clearInterval(timer);
-  }, [orders]);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      pollAbortRef.current?.abort();
+    };
+  }, [activeIdsKey]);
 
   async function handleCancel(orderId: string) {
     setError(null);

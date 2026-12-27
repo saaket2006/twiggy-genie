@@ -2,6 +2,7 @@ import type {
   AuthResponse,
   CartSummary,
   EvalTokenPayload,
+  EvalTokenResponse,
   LoginPayload,
   MenuResponse,
   OrderPreview,
@@ -13,9 +14,71 @@ import type {
 } from '../types/api';
 
 export const TOKEN_STORAGE_KEY = 'twiggy_genie_token';
+export const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
 
 const RAW_BASE = (import.meta.env.VITE_API_URL as string | undefined) || '';
 export const API_BASE = RAW_BASE.replace(/\/$/, '');
+
+type UnauthorizedListener = () => void;
+const unauthorizedListeners = new Set<UnauthorizedListener>();
+
+export function onUnauthorized(listener: UnauthorizedListener): () => void {
+  unauthorizedListeners.add(listener);
+  return () => {
+    unauthorizedListeners.delete(listener);
+  };
+}
+
+export function notifyUnauthorized(): void {
+  setStoredToken(null);
+  unauthorizedListeners.forEach((listener) => {
+    try {
+      listener();
+    } catch {
+      // ignore listener errors
+    }
+  });
+}
+
+export function createTimeoutSignal(
+  timeoutMs: number,
+  externalSignal?: AbortSignal | null
+): { signal: AbortSignal; cleanup: () => void } {
+  const controller = new AbortController();
+  let timedOut = false;
+
+  const timer = window.setTimeout(() => {
+    timedOut = true;
+    const err = new DOMException('Request timed out.', 'AbortError');
+    controller.abort(err);
+  }, timeoutMs);
+
+  const onExternalAbort = () => {
+    if (!controller.signal.aborted) {
+      controller.abort(externalSignal?.reason);
+    }
+  };
+
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      window.clearTimeout(timer);
+      controller.abort(externalSignal.reason);
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      window.clearTimeout(timer);
+      if (externalSignal) {
+        externalSignal.removeEventListener('abort', onExternalAbort);
+      }
+      void timedOut;
+    },
+  };
+}
 
 export class ApiError extends Error {
   status: number;
@@ -81,7 +144,8 @@ function extractErrorMessage(payload: unknown, fallback: string): string {
 async function request<T>(
   path: string,
   options: RequestInit = {},
-  tokenOverride?: string | null
+  tokenOverride?: string | null,
+  timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS
 ): Promise<T> {
   const token = tokenOverride !== undefined ? tokenOverride : getStoredToken();
   const headers = new Headers(options.headers);
@@ -92,29 +156,45 @@ async function request<T>(
     headers.set('Authorization', `Bearer ${token}`);
   }
 
-  const res = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    headers,
-  });
+  const { signal, cleanup } = createTimeoutSignal(timeoutMs, options.signal);
 
-  if (res.status === 204) {
-    return undefined as T;
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      ...options,
+      headers,
+      signal,
+    });
+  } catch (err) {
+    cleanup();
+    throw err;
   }
 
-  const contentType = res.headers.get('content-type') || '';
-  const data = contentType.includes('application/json')
-    ? await res.json().catch(() => null)
-    : await res.text().catch(() => null);
+  try {
+    if (res.status === 204) {
+      return undefined as T;
+    }
 
-  if (!res.ok) {
-    throw new ApiError(
-      extractErrorMessage(data, `Request failed (${res.status})`),
-      res.status,
-      data
-    );
+    const contentType = res.headers.get('content-type') || '';
+    const data = contentType.includes('application/json')
+      ? await res.json().catch(() => null)
+      : await res.text().catch(() => null);
+
+    if (!res.ok) {
+      if (res.status === 401 && token) {
+        notifyUnauthorized();
+      }
+      throw new ApiError(
+        extractErrorMessage(data, `Request failed (${res.status})`),
+        res.status,
+        data
+      );
+    }
+
+    return data as T;
+  } finally {
+    cleanup();
   }
-
-  return data as T;
 }
 
 export interface RestaurantFilters {
@@ -152,7 +232,7 @@ export const api = {
     }, null),
 
   evalToken: (payload: EvalTokenPayload) =>
-    request<AuthResponse>('/api/eval/token', {
+    request<EvalTokenResponse>('/api/eval/token', {
       method: 'POST',
       body: JSON.stringify(payload),
     }, null),
@@ -167,7 +247,10 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  listRestaurants: async (filters: RestaurantFilters = {}): Promise<Restaurant[]> => {
+  listRestaurants: async (
+    filters: RestaurantFilters = {},
+    signal?: AbortSignal
+  ): Promise<Restaurant[]> => {
     const params = new URLSearchParams();
     if (filters.city) params.set('city', filters.city);
     if (filters.cuisine) params.set('cuisine', filters.cuisine);
@@ -184,7 +267,8 @@ export const api = {
     }
     const qs = params.toString();
     const res = await request<Restaurant[] | { restaurants?: Restaurant[]; items?: Restaurant[] }>(
-      `/api/restaurants${qs ? `?${qs}` : ''}`
+      `/api/restaurants${qs ? `?${qs}` : ''}`,
+      { signal }
     );
     if (Array.isArray(res)) return res;
     if (res && Array.isArray(res.restaurants)) return res.restaurants;
@@ -192,10 +276,10 @@ export const api = {
     return [];
   },
 
-  getRestaurant: (restaurantId: string) =>
-    request<Restaurant>(`/api/restaurants/${encodeURIComponent(restaurantId)}`),
+  getRestaurant: (restaurantId: string, signal?: AbortSignal) =>
+    request<Restaurant>(`/api/restaurants/${encodeURIComponent(restaurantId)}`, { signal }),
 
-  getMenu: (restaurantId: string, filters: MenuFilters = {}) => {
+  getMenu: (restaurantId: string, filters: MenuFilters = {}, signal?: AbortSignal) => {
     const params = new URLSearchParams();
     if (filters.veg_only) params.set('veg_only', 'true');
     if (filters.jain_only) params.set('jain_only', 'true');
@@ -213,7 +297,8 @@ export const api = {
     }
     const qs = params.toString();
     return request<MenuResponse>(
-      `/api/restaurants/${encodeURIComponent(restaurantId)}/menu${qs ? `?${qs}` : ''}`
+      `/api/restaurants/${encodeURIComponent(restaurantId)}/menu${qs ? `?${qs}` : ''}`,
+      { signal }
     );
   },
 
@@ -266,8 +351,8 @@ export const api = {
   getOrder: (orderId: string) =>
     request<OrderSummary>(`/api/orders/${encodeURIComponent(orderId)}`),
 
-  trackOrder: (orderId: string) =>
-    request<OrderSummary>(`/api/orders/${encodeURIComponent(orderId)}/track`),
+  trackOrder: (orderId: string, signal?: AbortSignal) =>
+    request<OrderSummary>(`/api/orders/${encodeURIComponent(orderId)}/track`, { signal }),
 
   cancelOrder: (orderId: string, reason?: string) =>
     request<OrderSummary>(`/api/orders/${encodeURIComponent(orderId)}/cancel`, {

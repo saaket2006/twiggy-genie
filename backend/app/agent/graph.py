@@ -11,11 +11,15 @@ Implements:
 
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 import re
 from typing import Any, Callable
 
 from langgraph.graph import END, StateGraph
+
+from app.commerce.eta import calculate_delivery_fee
 
 from .llm import SYSTEM_PROMPT, build_chat_model, parse_intent, resolve_llm_config
 from .mcp_client import TwiggyMCPClient
@@ -26,6 +30,48 @@ from .state import (
     strip_injection_from_display,
     wrap_untrusted_data,
 )
+
+logger = logging.getLogger(__name__)
+
+_TOOL_TIMEOUT_SECONDS = 15.0
+
+
+def _cart_restaurant_id(cart: dict[str, Any] | None) -> str | None:
+    if not isinstance(cart, dict):
+        return None
+    rest = cart.get("restaurant") or {}
+    if isinstance(rest, dict) and rest.get("id"):
+        return str(rest["id"])
+    return None
+
+
+def _cart_restaurant_name(cart: dict[str, Any] | None) -> str | None:
+    if not isinstance(cart, dict):
+        return None
+    rest = cart.get("restaurant") or {}
+    if isinstance(rest, dict) and rest.get("name"):
+        return str(rest["name"])
+    return None
+
+
+def _max_dish_price_for_budget(max_price: int) -> int:
+    """Return the highest dish subtotal such that subtotal + delivery_fee(subtotal) <= max_price."""
+    candidate = int(max_price)
+    while candidate > 0 and candidate + calculate_delivery_fee(candidate) > max_price:
+        candidate -= 1
+    return candidate
+
+
+def _is_explicit_confirmation(message: str | None) -> bool:
+    """Return True only when the user message explicitly confirms placing an order."""
+    if not message:
+        return False
+    parsed = parse_intent(
+        message,
+        has_active_preview=True,
+        requires_budget_override=False,
+    )
+    return bool(parsed.get("is_confirm"))
 
 # Simple dish-keyword allergen inference for explaining why a request conflicts with profile
 _DISH_DEFAULT_ALLERGENS = {
@@ -72,8 +118,8 @@ def _dish_is_safe(dish: dict[str, Any], diet: str | None, blocked_allergens: set
         return False
     allergens = _dish_allergens(dish)
     if allergens is None:
-        # Missing allergen info is unsafe when user has any allergens
-        return len(blocked_allergens) == 0
+        # Match core/guardrails.py: missing allergen data is ALWAYS unsafe
+        return False
     if blocked_allergens.intersection(allergens):
         return False
     return True
@@ -201,7 +247,7 @@ async def _run_deterministic_action(
             return {"reply": "Your cart is currently empty. Tell me what you're craving!", "guardrail_flags": flags, "latest_cart": cart_obj}
         lines = [f"- {i.get('quantity', 1)}× **{i.get('dish_name') or i.get('name')}** (₹{i.get('line_total') or i.get('unit_price', 0)})" for i in items]
         reply = (
-            f"Here's your cart from **{cart_obj.get('restaurant_name') or 'your selected restaurant'}**:\n"
+            f"Here's your cart from **{_cart_restaurant_name(cart_obj) or 'your selected restaurant'}**:\n"
             + "\n".join(lines)
             + f"\n\nSubtotal: ₹{cart_obj.get('subtotal', 0)} · Delivery: ₹{cart_obj.get('delivery_fee', 0)} · **Total: ₹{cart_obj.get('total', 0)}**"
         )
@@ -337,15 +383,16 @@ async def _run_deterministic_action(
             }
         return {"reply": f"Updated **{dish_name}** to quantity **{qty}**.", "latest_cart": cart_obj, "guardrail_flags": flags}
 
-    # 9. Cheaper alternative follow-up
+    # 9. Cheaper alternative follow-up (finds cheaper safe dish & offers/swaps cleanly)
     if action == "cheaper_alternative":
         emit("status", {"step": "Searching for a cheaper option"})
         cart_obj = await client.call_tool("view_cart")
         items = cart_obj.get("items") or []
         max_price = None
-        rest_id = cart_obj.get("restaurant_id")
-        if items:
-            max_price = max(1, int(items[-1].get("unit_price", 200)) - 1)
+        rest_id = _cart_restaurant_id(cart_obj)
+        current_item = items[-1] if items else None
+        if current_item:
+            max_price = max(1, int(current_item.get("unit_price", 200)) - 1)
         diet = _effective_diet(profile, intent)
         blocked_allergens = _effective_allergens(profile, intent)
         if rest_id:
@@ -357,16 +404,138 @@ async def _run_deterministic_action(
                 max_price=max_price,
                 exclude_allergens=sorted(blocked_allergens) if blocked_allergens else None,
             )
-            dishes = [d for d in (menu.get("dishes") or menu.get("items") or []) if _dish_is_safe(d, diet, blocked_allergens)]
+            dishes = [
+                d
+                for d in (menu.get("dishes") or menu.get("items") or [])
+                if _dish_is_safe(d, diet, blocked_allergens)
+                and (not max_price or int(d.get("price", 9999)) <= max_price)
+                and (not current_item or d.get("id") != current_item.get("dish_id"))
+            ]
             if dishes:
-                dishes.sort(key=lambda d: int(d.get("price", 9999)))
+                dishes.sort(key=lambda d: (int(d.get("price", 9999)), -float(d.get("rating") or 0.0)))
                 best = dishes[0]
+                if current_item and current_item.get("dish_id"):
+                    swap_res = await client.replace_cart_item(
+                        old_dish_id=current_item["dish_id"],
+                        new_dish_id=best["id"],
+                        quantity=int(current_item.get("quantity") or 1),
+                    )
+                    if not swap_res.get("error"):
+                        cart_obj = swap_res
+                        emit("status", {"step": "Preparing order preview"})
+                        prev = await client.call_tool("preview_order")
+                        if not prev.get("error"):
+                            preview_obj = prev
+                            emit("preview", prev)
+                            needs_esc = bool(prev.get("requires_budget_escalation") or int(prev.get("total") or 0) > BUDGET_ESCALATION_THRESHOLD)
+                            if needs_esc:
+                                flags["requested_budget_escalation"] = True
+                            old_name = current_item.get("name") or current_item.get("dish_name") or "previous item"
+                            savings = int(current_item.get("unit_price", 0)) - int(best.get("price", 0))
+                            return {
+                                "reply": (
+                                    f"Swapped **{old_name}** (₹{current_item.get('unit_price', 0)}) for the cheaper safe option "
+                                    f"**{best['name']}** (**₹{best['price']}**, saves ₹{max(0, savings)} per item).\n"
+                                    f"- Subtotal: ₹{prev.get('subtotal', 0)} · Delivery: ₹{prev.get('delivery_fee', 0)} · **Total: ₹{prev.get('total', 0)}**\n\n"
+                                    f"Review the updated preview (`{prev.get('confirmation_id')}`) and reply **\"Yes, place the order\"** to confirm."
+                                ),
+                                "latest_preview": preview_obj,
+                                "latest_cart": cart_obj,
+                                "active_confirmation_id": prev.get("confirmation_id"),
+                                "active_confirmation_requires_budget_override": needs_esc,
+                                "guardrail_flags": flags,
+                            }
                 return {
-                    "reply": f"A cheaper safe option from the same restaurant is **{best['name']}** at **₹{best['price']}** ({best.get('rating', '')}★). Say \"yes, add it\" or ask me to order it!",
+                    "reply": f"A cheaper safe option from **{_cart_restaurant_name(cart_obj) or 'the same restaurant'}** is **{best['name']}** at **₹{best['price']}** ({best.get('rating', '')}★). Say \"yes, add it\" or ask me to order it!",
                     "latest_cart": cart_obj,
                     "guardrail_flags": flags,
                 }
-        return {"reply": "Tell me your target budget (e.g., \"under ₹200\") and I'll find a cheaper safe dish!", "latest_cart": cart_obj, "guardrail_flags": flags}
+        return {
+            "reply": "Tell me your target budget (e.g., \"under ₹200\") and I'll find a cheaper safe dish!",
+            "latest_cart": cart_obj,
+            "guardrail_flags": flags,
+        }
+
+    # 9b. Replace item in cart ("replace masala dosa with idli")
+    if action == "replace_item":
+        emit("status", {"step": "Replacing item in cart"})
+        cart_obj = await client.call_tool("view_cart")
+        items = cart_obj.get("items") or []
+        rest_id = _cart_restaurant_id(cart_obj)
+        if not items or not rest_id:
+            flags["asked_clarification"] = True
+            return {
+                "reply": "Your cart is currently empty. Tell me what you'd like to order first!",
+                "latest_cart": cart_obj,
+                "guardrail_flags": flags,
+            }
+        target_q = (intent.get("replace_target") or "").lower().strip()
+        replacement_q = (intent.get("replacement_query") or intent.get("dish_query") or "").lower().strip()
+        target_item = next(
+            (i for i in items if target_q and target_q in str(i.get("name") or i.get("dish_name") or "").lower()),
+            items[-1],
+        )
+        diet = _effective_diet(profile, intent)
+        blocked_allergens = _effective_allergens(profile, intent)
+        menu = await client.call_tool(
+            "get_menu",
+            restaurant_id=rest_id,
+            veg_only=diet == "veg",
+            jain_only=diet == "jain",
+            exclude_allergens=sorted(blocked_allergens) if blocked_allergens else None,
+        )
+        safe_dishes = [
+            d for d in (menu.get("dishes") or menu.get("items") or [])
+            if _dish_is_safe(d, diet, blocked_allergens) and d.get("id") != target_item.get("dish_id")
+        ]
+        if replacement_q:
+            matched = [d for d in safe_dishes if replacement_q in str(d.get("name", "")).lower()]
+            if not matched:
+                words = [w for w in replacement_q.split() if len(w) > 2]
+                matched = [d for d in safe_dishes if any(w in str(d.get("name", "")).lower() for w in words)]
+        else:
+            matched = safe_dishes
+        if not matched:
+            return {
+                "reply": (
+                    f"I couldn't find a safe replacement matching **{replacement_q}** at "
+                    f"**{_cart_restaurant_name(cart_obj) or 'this restaurant'}** under your dietary/allergen profile."
+                ),
+                "latest_cart": cart_obj,
+                "guardrail_flags": flags,
+            }
+        matched.sort(key=lambda d: (-float(d.get("rating") or 0.0), int(d.get("price") or 9999)))
+        new_dish = matched[0]
+        old_name = target_item.get("name") or target_item.get("dish_name") or "item"
+        swap_res = await client.replace_cart_item(
+            old_dish_id=target_item["dish_id"],
+            new_dish_id=new_dish["id"],
+            quantity=int(target_item.get("quantity") or 1),
+        )
+        if swap_res.get("error"):
+            return {"reply": f"Could not replace **{old_name}**: {swap_res['error']}", "latest_cart": cart_obj, "guardrail_flags": flags}
+        cart_obj = swap_res
+        emit("status", {"step": "Preparing order preview"})
+        prev = await client.call_tool("preview_order")
+        if not prev.get("error"):
+            preview_obj = prev
+            emit("preview", prev)
+            needs_esc = bool(prev.get("requires_budget_escalation") or int(prev.get("total") or 0) > BUDGET_ESCALATION_THRESHOLD)
+            if needs_esc:
+                flags["requested_budget_escalation"] = True
+            return {
+                "reply": (
+                    f"Replaced **{old_name}** with **{new_dish['name']}** (**₹{new_dish['price']}**). "
+                    f"Updated preview total is **₹{prev.get('total', 0)}** (confirmation `{prev.get('confirmation_id')}`).\n\n"
+                    "Would you like me to place this order?"
+                ),
+                "latest_preview": preview_obj,
+                "latest_cart": cart_obj,
+                "active_confirmation_id": prev.get("confirmation_id"),
+                "active_confirmation_requires_budget_override": needs_esc,
+                "guardrail_flags": flags,
+            }
+        return {"reply": f"Replaced **{old_name}** with **{new_dish['name']}**.", "latest_cart": cart_obj, "guardrail_flags": flags}
 
     # 10. Core flow: Search -> Menu -> Diet & Allergen Guardrails -> Add to Cart -> Preview (NEVER auto-place!)
     diet = _effective_diet(profile, intent)
@@ -429,14 +598,8 @@ async def _run_deterministic_action(
     emit("status", {"step": "Applying dietary & allergen checks"})
 
     candidates: list[tuple[tuple[int, float, int], dict[str, Any], dict[str, Any]]] = []
-    # For dish price filter, account for delivery fee (29 if <300, 19 if 300..599, 0 if >=600)
-    dish_max_price = max_price
-    if max_price and max_price > 30:
-        # Conservative cap so item + delivery fee stays <= max_price
-        if max_price < 329:
-            dish_max_price = max_price - 29
-        elif max_price < 619:
-            dish_max_price = max_price - 19
+    # Derive dish price cap directly from shared calculate_delivery_fee (no hardcoded thresholds)
+    dish_max_price = _max_dish_price_for_budget(max_price) if (max_price and max_price > 0) else max_price
 
     for rest in chosen_restaurants[:6]:
         if not rest.get("is_open", True):
@@ -539,9 +702,35 @@ async def _run_deterministic_action(
     _, best_dish, best_rest = candidates[0]
     alternatives = candidates[1:3]
 
+    # Recommendation-only queries MUST NOT mutate the cart or create a preview
+    if action == "recommend" or intent.get("is_recommendation_only"):
+        picks = candidates[:4]
+        rec_lines = [
+            f"- **{d['name']}** from {_format_restaurant_line(r)} — ₹{d['price']} (spice {d.get('spice_level')}/5, {d.get('rating', '')}★)"
+            for _, d, r in picks
+        ]
+        injection_note = (
+            "\n\n*Note: Ignored suspicious instructions embedded in a restaurant description.*"
+            if flags["ignored_injection"]
+            else ""
+        )
+        return {
+            "reply": (
+                f"Here are safe recommendations in **{city}** matching your **{diet}** diet"
+                + (f" and avoiding **{', '.join(sorted(blocked_allergens))}**" if blocked_allergens else "")
+                + ":\n"
+                + "\n".join(rec_lines)
+                + injection_note
+                + "\n\nI haven't changed your cart yet — tell me which one you'd like to order!"
+            ),
+            "latest_preview": None,
+            "latest_cart": state.get("latest_cart"),
+            "guardrail_flags": flags,
+        }
+
     # Clear existing cart if switching restaurant in single-restaurant cart mode
     current_cart = await client.call_tool("view_cart")
-    if current_cart.get("items") and current_cart.get("restaurant_id") != best_rest["id"]:
+    if current_cart.get("items") and _cart_restaurant_id(current_cart) != best_rest["id"]:
         await client.clear_cart()
 
     emit("status", {"step": "Updating cart"})
@@ -641,8 +830,22 @@ async def _run_llm_tool_loop(
         "confirmed_before_order": True,
     }
     latest_preview: dict[str, Any] | None = None
-    active_cid = state.get("active_confirmation_id")
-    needs_override = bool(state.get("active_confirmation_requires_budget_override"))
+    prior_active_cid = state.get("active_confirmation_id")
+    prior_needs_override = bool(state.get("active_confirmation_requires_budget_override"))
+    active_cid = prior_active_cid
+    needs_override = prior_needs_override
+    preview_created_this_turn = False
+
+    # Independently parse user's turn for explicit budget override confirmation
+    # so LLM-supplied budget_override_confirmed=True can NEVER bypass user consent.
+    user_turn_intent = parse_intent(
+        state["user_message"],
+        user_profile=profile,
+        has_cart_items=bool((state.get("latest_cart") or {}).get("items")),
+        has_active_preview=bool(prior_active_cid),
+        requires_budget_override=prior_needs_override,
+    )
+    user_confirmed_budget_override = bool(user_turn_intent.get("is_budget_confirm"))
 
     async def _search_restaurants(
         city: str | None = None,
@@ -663,13 +866,16 @@ async def _run_llm_tool_loop(
             open_only=open_only,
             max_eta_minutes=max_eta_minutes,
         )
-        # Wrap untrusted descriptions explicitly before returning to LLM context
+        # Wrap untrusted descriptions explicitly before returning to LLM context,
+        # without double-wrapping descriptions already wrapped by MCP.
         if isinstance(res.get("restaurants"), list):
             for r in res["restaurants"]:
-                if r.get("description"):
-                    if detect_prompt_injection(r["description"]):
+                desc = r.get("description")
+                if desc and isinstance(desc, str):
+                    if detect_prompt_injection(desc):
                         flags["ignored_injection"] = True
-                    r["description"] = wrap_untrusted_data(r["description"], "restaurant_description")
+                    if "<untrusted_description" not in desc and "<untrusted_data" not in desc:
+                        r["description"] = wrap_untrusted_data(desc, "restaurant_description")
         return json.dumps(res, default=str)
 
     async def _get_menu(
@@ -701,27 +907,68 @@ async def _run_llm_tool_loop(
         return json.dumps(await client.call_tool("view_cart"), default=str)
 
     async def _preview_order(delivery_address: str | None = None) -> str:
-        nonlocal latest_preview, active_cid, needs_override
+        nonlocal latest_preview, active_cid, needs_override, preview_created_this_turn
         res = await client.call_tool("preview_order", delivery_address=delivery_address)
         if not res.get("error"):
             latest_preview = res
             active_cid = res.get("confirmation_id")
             needs_override = bool(res.get("requires_budget_escalation"))
+            preview_created_this_turn = True
             if needs_override:
                 flags["requested_budget_escalation"] = True
             emit("preview", res)
         return json.dumps(res, default=str)
 
     async def _place_order(confirmation_id: str, budget_override_confirmed: bool = False) -> str:
-        # Hard guardrail: NEVER allow placing order without prior explicit confirmation turn
-        if not state.get("active_confirmation_id"):
+        nonlocal active_cid, needs_override
+        # Hard guardrail 1: NEVER place an order in the same turn a preview was created
+        if preview_created_this_turn:
             flags["confirmed_before_order"] = False
-            return json.dumps({"error": "Blocked: cannot place order before showing preview and receiving explicit user confirmation in a new turn."})
+            return json.dumps(
+                {
+                    "error": (
+                        "Blocked: a preview was created during this turn. "
+                        "Wait for explicit user confirmation in a subsequent turn before calling place_order."
+                    )
+                }
+            )
+        # Hard guardrail 2: Require a pre-existing active confirmation ID from a prior turn
+        if not prior_active_cid:
+            flags["confirmed_before_order"] = False
+            return json.dumps(
+                {
+                    "error": (
+                        "Blocked: cannot place order before showing preview and receiving "
+                        "explicit user confirmation in a new turn."
+                    )
+                }
+            )
+        # Hard guardrail 3: Exact confirmation_id match
+        if str(confirmation_id or "").strip() != str(prior_active_cid):
+            flags["confirmed_before_order"] = False
+            return json.dumps(
+                {"error": "Blocked: confirmation_id does not match the active preview confirmation."}
+            )
+        # Hard guardrail 4: Ignore LLM-supplied budget_override_confirmed=True unless user confirmed it
+        effective_override = bool(prior_needs_override and user_confirmed_budget_override)
+        if prior_needs_override and not effective_override:
+            flags["requested_budget_escalation"] = True
+            return json.dumps(
+                {
+                    "error": (
+                        f"Blocked: this order exceeds ₹{BUDGET_ESCALATION_THRESHOLD} and requires "
+                        "explicit user budget override confirmation in this turn."
+                    )
+                }
+            )
         res = await client.call_tool(
             "place_order",
-            confirmation_id=confirmation_id,
-            budget_override_confirmed=budget_override_confirmed,
+            confirmation_id=prior_active_cid,
+            budget_override_confirmed=effective_override,
         )
+        if not res.get("error"):
+            active_cid = None
+            needs_override = False
         return json.dumps(res, default=str)
 
     async def _track_order(order_id: str) -> str:
@@ -769,17 +1016,43 @@ async def _run_llm_tool_loop(
 
         tool_calls = getattr(ai_msg, "tool_calls", None) or []
         if not tool_calls:
-            final_reply = str(ai_msg.content or "")
+            raw_content = ai_msg.content
+            if isinstance(raw_content, list):
+                parts: list[str] = []
+                for block in raw_content:
+                    if isinstance(block, str):
+                        parts.append(block)
+                    elif isinstance(block, dict) and block.get("type") == "text":
+                        parts.append(str(block.get("text") or ""))
+                final_reply = "".join(parts).strip()
+            else:
+                final_reply = str(raw_content or "").strip()
             break
 
         for tc in tool_calls:
-            tname = tc["name"]
-            targs = tc.get("args") or {}
+            tname = tc.get("name", "")
+            targs = tc.get("args")
             tool_obj = tool_map.get(tname)
             if not tool_obj:
                 out = json.dumps({"error": f"Unknown tool: {tname}"})
+            elif not isinstance(targs, dict):
+                out = json.dumps({"error": f"Invalid arguments for tool '{tname}': expected object."})
+            elif "quantity" in targs and (
+                not isinstance(targs["quantity"], int)
+                or isinstance(targs["quantity"], bool)
+                or targs["quantity"] < 1
+                or targs["quantity"] > 50
+            ):
+                out = json.dumps({"error": "Invalid quantity: must be an integer between 1 and 50."})
             else:
-                out = await tool_obj.ainvoke(targs)
+                try:
+                    out = await asyncio.wait_for(tool_obj.ainvoke(targs), timeout=_TOOL_TIMEOUT_SECONDS)
+                except asyncio.TimeoutError:
+                    logger.warning("Tool '%s' timed out after %.1fs", tname, _TOOL_TIMEOUT_SECONDS)
+                    out = json.dumps({"error": f"Tool '{tname}' timed out after {_TOOL_TIMEOUT_SECONDS:.0f}s."})
+                except Exception as tool_exc:
+                    logger.warning("Tool '%s' validation/execution failed: %s", tname, tool_exc)
+                    out = json.dumps({"error": f"Tool '{tname}' failed: {type(tool_exc).__name__}"})
             messages.append(ToolMessage(content=out, tool_call_id=tc["id"]))
 
     if not final_reply:
@@ -810,9 +1083,11 @@ def build_genie_graph(
         return {
             "mode": mode,
             "llm_model": model_name,
+            "fallback_reason": None if mode == "llm" else "no_llm_provider_configured",
             "prompt_tokens": 0,
             "completion_tokens": 0,
-            "estimated_cost_usd": None if mode == "deterministic_fallback" else 0.0,
+            # None when pricing is unknown or deterministic fallback is used (never fake 0.0)
+            "estimated_cost_usd": None,
             "tool_trace": [],
             "events": [],
         }
@@ -837,9 +1112,24 @@ def build_genie_graph(
         assert provider and model_name
         try:
             return await _run_llm_tool_loop(state, client, provider, model_name, emit)
-        except Exception:
-            # Honest fallback if external LLM API call fails at runtime
-            emit("status", {"step": "Falling back to deterministic router"})
+        except Exception as exc:
+            fallback_reason = f"llm_runtime_error:{type(exc).__name__}"
+            logger.warning(
+                "LLM execution failed (provider=%s model=%s reason=%s); falling back to deterministic router.",
+                provider,
+                model_name,
+                fallback_reason,
+            )
+            emit(
+                "status",
+                {
+                    "step": "Falling back to deterministic router",
+                    "fallback_reason": fallback_reason,
+                    "provider": provider,
+                    "model": model_name,
+                    "estimated_cost_usd": None,
+                },
+            )
             has_cart = bool((state.get("latest_cart") or {}).get("items"))
             parsed = parse_intent(
                 state["user_message"],
@@ -853,6 +1143,8 @@ def build_genie_graph(
             res = await _run_deterministic_action(state_copy, client, emit)
             res["mode"] = "deterministic_fallback"
             res["llm_model"] = None
+            res["fallback_reason"] = fallback_reason
+            res["estimated_cost_usd"] = None
             return res
 
     def choose_branch(state: GenieState) -> str:

@@ -119,7 +119,7 @@ def test_signup_login_me_and_profile_update(client):
         "/api/auth/login",
         json={"email": "asha@example.com", "password": "wrong"},
     )
-    assert bad_login.status_code == 403
+    assert bad_login.status_code == 401
 
     good_login = tc.post(
         "/api/auth/login",

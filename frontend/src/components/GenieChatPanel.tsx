@@ -131,7 +131,7 @@ export function GenieChatPanel({ compact = false }: GenieChatPanelProps) {
                 }
               }
               if (idx >= 0) {
-                list[idx] = { ...list[idx], status, summary, data: data.data };
+                list[idx] = { ...list[idx], status, summary };
               } else {
                 list.push({
                   id: makeId('tool'),
@@ -139,7 +139,6 @@ export function GenieChatPanel({ compact = false }: GenieChatPanelProps) {
                   args: {},
                   status,
                   summary,
-                  data: data.data,
                   timestamp: new Date().toISOString(),
                 });
               }

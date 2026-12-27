@@ -2,17 +2,27 @@
 
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import datetime, timezone
 from typing import Iterable
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.commerce.exceptions import ConflictError, ForbiddenError, ValidationError
+from app.commerce.exceptions import CommerceError, ConflictError, ValidationError
 from app.core.guardrails import normalize_allergens, normalize_diet
-from app.core.security import create_access_token, hash_password, verify_password
+from app.core.security import (
+    MAX_PASSWORD_BYTES,
+    create_access_token,
+    dummy_verify_password,
+    hash_password,
+    verify_password,
+)
 from app.models import User
+
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
 def _utcnow() -> datetime:
@@ -51,10 +61,12 @@ def signup_user(
     default_budget: int = 500,
 ) -> tuple[User, str]:
     normalized_email = email.strip().lower()
-    if not normalized_email or "@" not in normalized_email:
+    if not normalized_email or not _EMAIL_RE.match(normalized_email):
         raise ValidationError("A valid email address is required.", code="INVALID_EMAIL")
     if len(password) < 6:
         raise ValidationError("Password must be at least 6 characters.", code="WEAK_PASSWORD")
+    if len(password.encode("utf-8")) > MAX_PASSWORD_BYTES:
+        raise ValidationError("Password must be at most 72 bytes.", code="PASSWORD_TOO_LONG")
     if default_budget < 50:
         raise ValidationError("Default budget must be at least ₹50.", code="INVALID_BUDGET")
 
@@ -67,12 +79,17 @@ def signup_user(
     if existing is not None:
         raise ConflictError("An account with this email already exists.", code="EMAIL_EXISTS")
 
+    try:
+        password_hash = hash_password(password)
+    except ValueError as exc:
+        raise ValidationError(str(exc), code="PASSWORD_TOO_LONG") from exc
+
     now = _utcnow()
     user = User(
         id=str(uuid.uuid4()),
         name=name.strip() or "Twiggy User",
         email=normalized_email,
-        password_hash=hash_password(password),
+        password_hash=password_hash,
         city=(city or "Bengaluru").strip(),
         delivery_address=(delivery_address or "").strip(),
         lat=lat,
@@ -84,7 +101,11 @@ def signup_user(
         updated_at=now,
     )
     db.add(user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise ConflictError("An account with this email already exists.", code="EMAIL_EXISTS") from exc
     db.refresh(user)
 
     token = create_access_token(subject=user.id)
@@ -94,8 +115,20 @@ def signup_user(
 def login_user(db: Session, *, email: str, password: str) -> tuple[User, str]:
     normalized_email = email.strip().lower()
     user = db.execute(select(User).where(User.email == normalized_email)).scalar_one_or_none()
-    if user is None or not verify_password(password, user.password_hash):
-        raise ForbiddenError("Invalid email or password.", code="INVALID_CREDENTIALS")
+    if user is None:
+        # Mitigate timing side-channel user enumeration.
+        dummy_verify_password(password)
+        raise CommerceError(
+            "Invalid email or password.",
+            code="INVALID_CREDENTIALS",
+            status_code=401,
+        )
+    if not verify_password(password, user.password_hash):
+        raise CommerceError(
+            "Invalid email or password.",
+            code="INVALID_CREDENTIALS",
+            status_code=401,
+        )
 
     token = create_access_token(subject=user.id)
     return user, token

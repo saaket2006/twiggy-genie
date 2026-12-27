@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import logging
 import re
 import uuid
 from typing import Any, AsyncIterator
@@ -19,6 +20,10 @@ from .graph import build_genie_graph
 from .mcp_client import TwiggyMCPClient
 from .state import sanitize_for_trace
 
+logger = logging.getLogger(__name__)
+
+_SENTINEL = object()
+
 
 def _load_or_create_conversation(
     db: Session,
@@ -26,7 +31,11 @@ def _load_or_create_conversation(
     conversation_id: str | None,
     first_message: str,
 ) -> tuple[str, list[dict[str, Any]], Any | None]:
-    """Load or create a Conversation DB record if the model is available."""
+    """Load or create a Conversation DB record if the model is available.
+
+    If a caller supplies a `conversation_id` that belongs to another user,
+    generate a fresh UUID before insert instead of hitting IntegrityError.
+    """
     try:
         from app.models import Conversation
     except ImportError:
@@ -34,11 +43,15 @@ def _load_or_create_conversation(
 
     conv = None
     if conversation_id:
-        conv = (
-            db.query(Conversation)
-            .filter(Conversation.id == conversation_id, Conversation.user_id == user.id)
-            .first()
-        )
+        existing = db.query(Conversation).filter(Conversation.id == conversation_id).first()
+        if existing is not None:
+            if existing.user_id == user.id:
+                conv = existing
+            else:
+                logger.warning(
+                    "Cross-user conversation_id collision detected; issuing new conversation ID."
+                )
+                conversation_id = None
     if conv is None:
         cid = conversation_id or f"conv_{uuid.uuid4().hex[:12]}"
         title = (first_message or "Genie Chat").strip()[:48]
@@ -94,7 +107,7 @@ def _get_active_confirmation(db: Session, user: Any) -> tuple[str | None, bool]:
         if exp is not None:
             if exp.tzinfo is None:
                 exp = exp.replace(tzinfo=dt.timezone.utc)
-            if exp < now:
+            if exp <= now:
                 return (None, False)
         return (row.id, bool(getattr(row, "requires_budget_escalation", False)))
     except Exception:
@@ -149,27 +162,23 @@ async def stream_chat(
     message: str,
     conversation_id: str | None = None,
 ) -> AsyncIterator[dict[str, Any]]:
-    """Run one turn of Genie and yield structured SSE event dicts.
+    """Run one turn of Genie and yield live structured SSE event dicts.
 
-    Event types:
-    - status: {"step": "..."}
-    - tool_start: {"tool": name, "args": sanitized_args}
-    - tool_end: {"tool": name, "status": "ok"|"error", "summary": "...", "data": sanitized_subset}
-    - preview: full preview dict when preview_order succeeds
-    - token: {"text": "..."}
-    - done: {"conversation_id", "reply", "cart", "mode", "tool_trace", ...}
-    - error: {"message": "..."}
+    Uses an asyncio.Queue + background task so `status`, `tool_start`, `tool_end`,
+    and `preview` events flush immediately as execution progresses.
     """
+    client: TwiggyMCPClient | None = None
+    graph_task: asyncio.Task[dict[str, Any]] | None = None
     try:
         conv_id, history, conv_row = _load_or_create_conversation(db, user, conversation_id, message)
         active_cid, needs_override = _get_active_confirmation(db, user)
         last_order_id = _get_last_order_id(db, user)
         initial_cart = _get_cart_snapshot(db, user)
 
-        queued_events: list[dict[str, Any]] = []
+        event_queue: asyncio.Queue[Any] = asyncio.Queue()
 
         def emit(event_dict: dict[str, Any]) -> None:
-            queued_events.append(event_dict)
+            event_queue.put_nowait(event_dict)
 
         client = TwiggyMCPClient(
             db=db,
@@ -177,7 +186,10 @@ async def stream_chat(
             token=token,
             on_event=emit,
         )
-        graph = build_genie_graph(client, emit=lambda ev, data=None: emit(ev if isinstance(ev, dict) else {"event": ev, "data": data or {}}))
+        graph = build_genie_graph(
+            client,
+            emit=lambda ev, data=None: emit(ev if isinstance(ev, dict) else {"event": ev, "data": data or {}}),
+        )
 
         user_profile = {
             "id": getattr(user, "id", ""),
@@ -202,12 +214,29 @@ async def stream_chat(
             "guardrail_flags": {},
         }
 
-        result = await graph.ainvoke(initial_state)
+        async def _run_graph() -> dict[str, Any]:
+            try:
+                return await graph.ainvoke(initial_state)
+            finally:
+                event_queue.put_nowait(_SENTINEL)
 
-        # Flush live progress / tool / preview events in order
-        for ev in queued_events:
-            yield {"event": ev["event"], "data": sanitize_for_trace(ev["data"]) if ev["event"] != "preview" else sanitize_for_trace(ev["data"], max_str=500, max_items=25)}
-            await asyncio.sleep(0)
+        graph_task = asyncio.create_task(_run_graph())
+
+        # Stream events LIVE as execution progresses
+        while True:
+            item = await event_queue.get()
+            if item is _SENTINEL:
+                break
+            ev_name = item["event"]
+            ev_data = item["data"]
+            sanitized = (
+                sanitize_for_trace(ev_data, max_str=500, max_items=25)
+                if ev_name == "preview"
+                else sanitize_for_trace(ev_data)
+            )
+            yield {"event": ev_name, "data": sanitized}
+
+        result = await graph_task
 
         reply = str(result.get("reply") or "")
         for chunk in _chunk_text(reply):
@@ -239,7 +268,10 @@ async def stream_chat(
                 "reply": reply,
                 "cart": sanitize_for_trace(final_cart, max_str=300, max_items=30),
                 "mode": mode,
+                "provider": result.get("provider"),
+                "model": result.get("llm_model"),
                 "llm_model": result.get("llm_model"),
+                "fallback_reason": result.get("fallback_reason") or client.fallback_reason,
                 "prompt_tokens": result.get("prompt_tokens", 0),
                 "completion_tokens": result.get("completion_tokens", 0),
                 "estimated_cost_usd": result.get("estimated_cost_usd"),
@@ -248,9 +280,35 @@ async def stream_chat(
                 "guardrail_flags": result.get("guardrail_flags") or {},
             },
         }
+    except asyncio.CancelledError:
+        if graph_task is not None and not graph_task.done():
+            graph_task.cancel()
+            try:
+                await graph_task
+            except (asyncio.CancelledError, Exception):
+                pass
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        raise
     except Exception:
+        logger.exception("Unhandled error inside Genie stream_chat")
+        try:
+            db.rollback()
+        except Exception:
+            pass
         # Never leak stack traces or tokens over SSE
         yield {
             "event": "error",
             "data": {"message": "Genie encountered an internal error while processing your request."},
         }
+    finally:
+        if graph_task is not None and not graph_task.done():
+            graph_task.cancel()
+            try:
+                await graph_task
+            except (asyncio.CancelledError, Exception):
+                pass
+        if client is not None:
+            await client.aclose()

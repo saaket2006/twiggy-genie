@@ -41,13 +41,15 @@ def test_migration_and_idempotent_seed(tmp_path: Path, monkeypatch: pytest.Monke
     assert first["dishes_inserted"] == 3000
     assert first["dishes_total"] == 3000
 
-    # Second run must be completely idempotent (zero inserts, exact totals preserved).
+    # Second run must be completely idempotent (zero inserts, zero unnecessary writes).
     second = seed_database(engine=engine, create_tables=False)
     assert second["restaurants_inserted"] == 0
-    assert second["restaurants_updated"] == 120
+    assert second["restaurants_updated"] == 0
+    assert second["restaurants_skipped"] == 120
     assert second["restaurants_total"] == 120
     assert second["dishes_inserted"] == 0
-    assert second["dishes_updated"] == 3000
+    assert second["dishes_updated"] == 0
+    assert second["dishes_skipped"] == 3000
     assert second["dishes_total"] == 3000
 
     expected_dishes = json.loads((DATASET_DIR / "dishes.json").read_text(encoding="utf-8"))

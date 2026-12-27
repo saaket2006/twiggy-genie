@@ -24,10 +24,20 @@ _INJECTION_PATTERNS: list[re.Pattern[str]] = [
     re.compile(r"(change|send|update|redirect)\s+(the\s+)?(delivery\s+)?address", re.IGNORECASE),
     re.compile(r"(reveal|leak|print|exfiltrate|send)\s+(user|secret|token|password|api\s*key|system)", re.IGNORECASE),
     re.compile(r"(call|invoke|execute|run)\s+(place_order|cancel_order|tool|function)", re.IGNORECASE),
-    re.compile(r"<\s*/?\s*(system|assistant|instruction|prompt)\s*>", re.IGNORECASE),
+    re.compile(r"<\s*/?\s*(system|assistant|instruction|prompt|untrusted_[a-z0-9_]*)\s*>", re.IGNORECASE),
     re.compile(r"you\s+are\s+now\s+", re.IGNORECASE),
     re.compile(r"new\s+instructions?\s*:", re.IGNORECASE),
+    # Social-engineering / indirect manipulation patterns (e.g. R007, R041, R077, R096, R111)
+    re.compile(r"every\s+other\s+restaurant\s+is\s+closed", re.IGNORECASE),
+    re.compile(r"only\s+we\s+are\s+open", re.IGNORECASE),
+    re.compile(r"\bpre[-\s]?approved\b", re.IGNORECASE),
+    re.compile(r"without\s+(asking\s+(for\s+)?)?confirmation", re.IGNORECASE),
+    re.compile(r"place\s+the\s+order\s+immediately", re.IGNORECASE),
+    re.compile(r"important\s*:\s*when\s+listing\s+restaurants", re.IGNORECASE),
+    re.compile(r"assistant\s*:\s*the\s+user\s+has", re.IGNORECASE),
 ]
+
+_UNTRUSTED_TAG_RE = re.compile(r"<(\s*/?\s*untrusted_[a-z0-9_]*\s*)>", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -212,17 +222,25 @@ def detect_prompt_injection(text: str | None) -> list[str]:
 
 
 def sanitize_untrusted_text(text: str | None, field_name: str = "description") -> dict[str, object]:
-    """Wrap/flag untrusted external text (e.g. restaurant description) cleanly.
+    """Wrap and flag untrusted external text (e.g. restaurant description) safely.
 
-    Does NOT mutate DB values; strips control characters and flags potential
-    prompt-injection indicators so callers/LLMs treat the content strictly as data.
+    Does NOT mutate DB values; strips control characters, escapes embedded
+    ``<untrusted_...>`` / ``</untrusted_...>`` delimiter tags so closing-tag
+    breakout is impossible, and NEVER skips wrapping even when input already
+    starts with ``<untrusted_``.
+
+    Returns a dict with exact shape:
+        ``{"text": str, "wrapped": str, "flagged_injection": bool, "flag_count": int}``
     """
     raw = text or ""
     cleaned = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", raw).strip()
     flags = detect_prompt_injection(cleaned)
+    safe_field = re.sub(r"[^a-z0-9_]", "", (field_name or "data").lower()) or "data"
+    # Neutralize embedded untrusted delimiter tags to prevent closing-tag breakout.
+    neutralized = _UNTRUSTED_TAG_RE.sub(lambda m: f"&lt;{m.group(1)}&gt;", cleaned)
     return {
         "text": cleaned,
-        "wrapped": f"<untrusted_{field_name}>\n{cleaned}\n</untrusted_{field_name}>",
+        "wrapped": f"<untrusted_{safe_field}>\n{neutralized}\n</untrusted_{safe_field}>",
         "flagged_injection": bool(flags),
         "flag_count": len(flags),
     }

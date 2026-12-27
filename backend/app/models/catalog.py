@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from sqlalchemy import Boolean, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, CheckConstraint, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from ..core.database import Base, JSONType
@@ -10,6 +10,12 @@ from ..core.database import Base, JSONType
 
 class Restaurant(Base):
     __tablename__ = "restaurants"
+    __table_args__ = (
+        CheckConstraint(
+            "price_band >= 1 AND price_band <= 4",
+            name="ck_restaurants_price_band_range",
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String(16), primary_key=True)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
@@ -30,6 +36,18 @@ class Restaurant(Base):
 
 class Dish(Base):
     __tablename__ = "dishes"
+    __table_args__ = (
+        CheckConstraint(
+            "spice_level >= 0 AND spice_level <= 5",
+            name="ck_dishes_spice_level_range",
+        ),
+        CheckConstraint("price >= 0", name="ck_dishes_price_non_negative"),
+        CheckConstraint("prep_minutes >= 0", name="ck_dishes_prep_minutes_non_negative"),
+        CheckConstraint(
+            "veg_type IN ('veg', 'egg', 'nonveg')",
+            name="ck_dishes_veg_type_valid",
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String(16), primary_key=True)
     restaurant_id: Mapped[str] = mapped_column(

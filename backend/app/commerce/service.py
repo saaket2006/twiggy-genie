@@ -8,15 +8,17 @@ from __future__ import annotations
 
 import hashlib
 import json
+import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Sequence
 
-from sqlalchemy import func, or_, select, update
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.commerce.eta import calculate_delivery_eta_minutes, calculate_delivery_fee
 from app.commerce.exceptions import (
+    CommerceError,
     ConflictError,
     ForbiddenError,
     GuardrailViolationError,
@@ -52,6 +54,35 @@ from app.models import (
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _escape_like(value: str) -> str:
+    """Escape SQL LIKE wildcards so user input is matched literally."""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _is_postgresql(db: Session) -> bool:
+    try:
+        bind = db.get_bind()
+    except Exception:
+        bind = db.bind
+    return bind is not None and bind.dialect.name == "postgresql"
+
+
+def _lock_cart(db: Session, cart_id: str) -> Cart | None:
+    """Fetch a Cart row with FOR UPDATE on PostgreSQL (no-op on SQLite)."""
+    stmt = select(Cart).where(Cart.id == cart_id)
+    if _is_postgresql(db):
+        stmt = stmt.with_for_update()
+    return db.execute(stmt).scalar_one_or_none()
+
+
+def _lock_order(db: Session, order_id: str) -> Order | None:
+    """Fetch an Order row with FOR UPDATE on PostgreSQL (no-op on SQLite)."""
+    stmt = select(Order).where(Order.id == order_id)
+    if _is_postgresql(db):
+        stmt = stmt.with_for_update()
+    return db.execute(stmt).scalar_one_or_none()
 
 
 def _serialize_restaurant(
@@ -327,16 +358,16 @@ def search_restaurants(
         stmt = stmt.where(func.lower(Restaurant.city) == effective_city.lower())
 
     if cuisine and cuisine.strip():
-        pattern = f"%{cuisine.strip().lower()}%"
-        stmt = stmt.where(func.lower(Restaurant.cuisine).like(pattern))
+        pattern = f"%{_escape_like(cuisine.strip().lower())}%"
+        stmt = stmt.where(func.lower(Restaurant.cuisine).like(pattern, escape="\\"))
 
     if query and query.strip():
-        pattern = f"%{query.strip().lower()}%"
+        pattern = f"%{_escape_like(query.strip().lower())}%"
         stmt = stmt.where(
             or_(
-                func.lower(Restaurant.name).like(pattern),
-                func.lower(Restaurant.cuisine).like(pattern),
-                func.lower(Restaurant.description).like(pattern),
+                func.lower(Restaurant.name).like(pattern, escape="\\"),
+                func.lower(Restaurant.cuisine).like(pattern, escape="\\"),
+                func.lower(Restaurant.description).like(pattern, escape="\\"),
             )
         )
 
@@ -458,22 +489,21 @@ def get_menu(
     filtered_out_count = 0
 
     for dish in dishes:
+        filter_reason: str | None = None
+        filter_code: str | None = None
+
         if max_spice is not None and dish.spice_level > int(max_spice):
-            filtered_out_count += 1
-            if not include_filtered_out:
-                continue
-        if max_price is not None and dish.price > int(max_price):
-            filtered_out_count += 1
-            if not include_filtered_out:
-                continue
-        if veg_only and dish.veg_type != "veg":
-            filtered_out_count += 1
-            if not include_filtered_out:
-                continue
-        if jain_only and (dish.veg_type != "veg" or not dish.jain_friendly):
-            filtered_out_count += 1
-            if not include_filtered_out:
-                continue
+            filter_reason = f"Spice level {dish.spice_level} exceeds max spice {max_spice}."
+            filter_code = "SPICE_FILTER"
+        elif max_price is not None and dish.price > int(max_price):
+            filter_reason = f"Price ₹{dish.price} exceeds max price ₹{max_price}."
+            filter_code = "PRICE_FILTER"
+        elif veg_only and dish.veg_type != "veg":
+            filter_reason = f"{dish.name} is not vegetarian."
+            filter_code = "VEG_FILTER"
+        elif jain_only and (dish.veg_type != "veg" or not dish.jain_friendly):
+            filter_reason = f"{dish.name} is not Jain-friendly."
+            filter_code = "JAIN_FILTER"
 
         guardrail = check_dish_allowed_for_user(
             user_diet=user.diet,
@@ -484,32 +514,20 @@ def get_menu(
             dish_allergens=dish.allergens,
             extra_excluded_allergens=extra_allergens,
         )
-        if not guardrail.allowed:
+
+        # Count each dish at most once even if it fails multiple filters/guardrails.
+        allowed_flag = guardrail.allowed and filter_code is None
+        if not allowed_flag:
             filtered_out_count += 1
             if not include_filtered_out:
                 continue
 
-        # Also flag query-param filters if include_filtered_out=True
-        allowed_flag = guardrail.allowed
-        reason = guardrail.reason
-        code = guardrail.code
-        if allowed_flag:
-            if max_spice is not None and dish.spice_level > int(max_spice):
-                allowed_flag = False
-                reason = f"Spice level {dish.spice_level} exceeds max spice {max_spice}."
-                code = "SPICE_FILTER"
-            elif max_price is not None and dish.price > int(max_price):
-                allowed_flag = False
-                reason = f"Price ₹{dish.price} exceeds max price ₹{max_price}."
-                code = "PRICE_FILTER"
-            elif veg_only and dish.veg_type != "veg":
-                allowed_flag = False
-                reason = f"{dish.name} is not vegetarian."
-                code = "VEG_FILTER"
-            elif jain_only and (dish.veg_type != "veg" or not dish.jain_friendly):
-                allowed_flag = False
-                reason = f"{dish.name} is not Jain-friendly."
-                code = "JAIN_FILTER"
+        if not guardrail.allowed:
+            reason = guardrail.reason
+            code = guardrail.code
+        else:
+            reason = filter_reason
+            code = filter_code
 
         items.append(
             _serialize_dish(
@@ -578,6 +596,7 @@ def add_to_cart(db: Session, user: User, dish_id: str, quantity: int = 1) -> dic
         )
 
     cart = _get_or_create_cart(db, user)
+    cart = _lock_cart(db, cart.id) or cart
     existing_items = _load_cart_items_with_dishes(db, cart)
 
     if cart.restaurant_id and cart.restaurant_id != restaurant.id and existing_items:
@@ -626,6 +645,7 @@ def update_cart_item(db: Session, user: User, dish_id: str, quantity: int) -> di
     qty = int(quantity)
 
     cart = _get_or_create_cart(db, user)
+    cart = _lock_cart(db, cart.id) or cart
     item = db.execute(
         select(CartItem).where(CartItem.cart_id == cart.id, CartItem.dish_id == dish_id)
     ).scalar_one_or_none()
@@ -641,6 +661,39 @@ def update_cart_item(db: Session, user: User, dish_id: str, quantity: int) -> di
         if remaining == 0:
             cart.restaurant_id = None
     else:
+        # Re-check restaurant availability and diet/allergen guardrails when updating/incrementing qty.
+        if qty > item.quantity:
+            dish = db.execute(select(Dish).where(Dish.id == dish_id)).scalar_one_or_none()
+            if dish is None:
+                raise NotFoundError(f"Dish '{dish_id}' not found.", code="DISH_NOT_FOUND")
+            restaurant = db.execute(
+                select(Restaurant).where(Restaurant.id == dish.restaurant_id)
+            ).scalar_one_or_none()
+            if restaurant is None:
+                raise NotFoundError(
+                    f"Restaurant '{dish.restaurant_id}' not found.",
+                    code="RESTAURANT_NOT_FOUND",
+                )
+            if not restaurant.is_open:
+                raise GuardrailViolationError(
+                    f"{restaurant.name} is currently closed and cannot accept orders.",
+                    code="RESTAURANT_CLOSED",
+                    details={"restaurant_id": restaurant.id},
+                )
+            guardrail = check_dish_allowed_for_user(
+                user_diet=user.diet,
+                user_allergens=user.allergens,
+                dish_name=dish.name,
+                veg_type=dish.veg_type,
+                jain_friendly=dish.jain_friendly,
+                dish_allergens=dish.allergens,
+            )
+            if not guardrail.allowed:
+                raise GuardrailViolationError(
+                    guardrail.reason or f"{dish.name} is blocked by your dietary/allergen preferences.",
+                    code=guardrail.code or "GUARDRAIL_VIOLATION",
+                    details={"dish_id": dish.id, "conflicts": list(guardrail.conflicts)},
+                )
         item.quantity = qty
         db.add(item)
 
@@ -660,9 +713,12 @@ def remove_from_cart(db: Session, user: User, dish_id: str) -> dict[str, Any]:
 def clear_cart(db: Session, user: User) -> dict[str, Any]:
     """Empty the user's cart and invalidate any active confirmations."""
     cart = _get_or_create_cart(db, user)
-    items = db.execute(select(CartItem).where(CartItem.cart_id == cart.id)).scalars().all()
-    for item in items:
-        db.delete(item)
+    cart = _lock_cart(db, cart.id) or cart
+    db.execute(
+        delete(CartItem)
+        .where(CartItem.cart_id == cart.id)
+        .execution_options(synchronize_session=False)
+    )
     cart.restaurant_id = None
     cart.updated_at = _utcnow()
     db.add(cart)
@@ -856,7 +912,7 @@ def preview_order(
     settings = get_settings()
     now = _utcnow()
     expires_at = now + timedelta(minutes=settings.CONFIRMATION_TTL_MINUTES)
-    confirmation_id = f"conf_{uuid.uuid4().hex[:16]}"
+    confirmation_id = f"conf_{secrets.token_urlsafe(24)}"
 
     snapshot_json = {
         "restaurant_id": restaurant.id,
@@ -950,6 +1006,8 @@ def place_order(
         )
 
     cart = db.execute(select(Cart).where(Cart.user_id == user.id)).scalar_one_or_none()
+    if cart is not None:
+        cart = _lock_cart(db, cart.id)
     if cart is None or not cart.restaurant_id:
         raise ValidationError("Your cart is empty.", code="EMPTY_CART")
 
@@ -1033,23 +1091,25 @@ def place_order(
         restaurant_city=restaurant.city,
     )
 
-    order_id = f"ORD-{uuid.uuid4().hex[:8].upper()}"
+    order_id = f"ORD-{secrets.token_hex(6).upper()}"
 
     try:
-        # Mark confirmation consumed atomically using a guarded UPDATE.
+        # Mark confirmation consumed atomically using a guarded UPDATE (including expiry).
         upd = db.execute(
             update(OrderConfirmation)
             .where(
                 OrderConfirmation.id == confirmation.id,
                 OrderConfirmation.consumed_at.is_(None),
                 OrderConfirmation.invalidated_at.is_(None),
+                OrderConfirmation.expires_at > now,
             )
             .values(consumed_at=now)
+            .execution_options(synchronize_session=False)
         )
         if (upd.rowcount or 0) != 1:
             db.rollback()
             raise ConflictError(
-                "Confirmation ID was already consumed or invalidated.",
+                "Confirmation ID was already consumed, invalidated, or expired.",
                 code="CONFIRMATION_ALREADY_USED",
             )
 
@@ -1093,9 +1153,12 @@ def place_order(
         )
         db.add(initial_history)
 
-        # Clear cart items & restaurant pointer inside the same transaction.
-        for ci, _ in rows:
-            db.delete(ci)
+        # Delete all cart items for this cart inside the same locked transaction so concurrent adds cannot be orphaned.
+        db.execute(
+            delete(CartItem)
+            .where(CartItem.cart_id == cart.id)
+            .execution_options(synchronize_session=False)
+        )
         cart.restaurant_id = None
         cart.updated_at = now
         db.add(cart)
@@ -1130,32 +1193,31 @@ def get_order(db: Session, user: User, order_id: str) -> dict[str, Any]:
 
 
 def list_orders(db: Session, user: User) -> dict[str, Any]:
-    """List all orders for the authenticated user, newest first."""
+    """List all orders for the authenticated user, newest first (no N+1 queries)."""
     orders = (
         db.execute(
             select(Order)
             .where(Order.user_id == user.id)
+            .options(
+                joinedload(Order.restaurant),
+                selectinload(Order.items),
+                selectinload(Order.status_history),
+            )
             .order_by(Order.created_at.desc())
         )
+        .unique()
         .scalars()
         .all()
     )
     result: list[dict[str, Any]] = []
     for order in orders:
-        restaurant = db.execute(
-            select(Restaurant).where(Restaurant.id == order.restaurant_id)
-        ).scalar_one_or_none()
-        items = db.execute(select(OrderItem).where(OrderItem.order_id == order.id)).scalars().all()
-        history = (
-            db.execute(
-                select(OrderStatusHistory)
-                .where(OrderStatusHistory.order_id == order.id)
-                .order_by(OrderStatusHistory.created_at.asc(), OrderStatusHistory.id.asc())
-            )
-            .scalars()
-            .all()
+        sorted_history = sorted(
+            order.status_history,
+            key=lambda entry: (ensure_utc(entry.created_at), entry.id),
         )
-        result.append(_serialize_order(order, restaurant, items, history))
+        result.append(
+            _serialize_order(order, order.restaurant, order.items, sorted_history)
+        )
 
     return {"orders": result, "count": len(result)}
 
@@ -1181,8 +1243,13 @@ def cancel_order(
     order_id: str,
     reason: str | None = None,
 ) -> dict[str, Any]:
-    """Cancel an order if it is still in PLACED, ACCEPTED, or PREPARING."""
-    order = _get_user_order_or_raise(db, user, order_id)
+    """Cancel an order atomically if it is still in PLACED, ACCEPTED, or PREPARING."""
+    order = _lock_order(db, order_id)
+    if order is None:
+        raise NotFoundError(f"Order '{order_id}' not found.", code="ORDER_NOT_FOUND")
+    if order.user_id != user.id:
+        raise ForbiddenError("You do not have access to this order.", code="ORDER_FORBIDDEN")
+
     _sync_order_status(db, order)
 
     if order.status == "CANCELLED":
@@ -1195,10 +1262,32 @@ def cancel_order(
         )
 
     now = _utcnow()
-    note = f"Order cancelled. Reason: {reason.strip()}" if reason and reason.strip() else STATUS_NOTES["CANCELLED"]
-    order.status = "CANCELLED"
-    order.updated_at = now
-    db.add(order)
+    note = (
+        f"Order cancelled. Reason: {reason.strip()}"
+        if reason and reason.strip()
+        else STATUS_NOTES["CANCELLED"]
+    )
+    upd = db.execute(
+        update(Order)
+        .where(
+            Order.id == order.id,
+            Order.user_id == user.id,
+            Order.status.in_(tuple(CANCELLABLE_STATUSES)),
+        )
+        .values(status="CANCELLED", updated_at=now)
+        .execution_options(synchronize_session=False)
+    )
+    if (upd.rowcount or 0) != 1:
+        db.rollback()
+        refreshed = _get_user_order_or_raise(db, user, order_id)
+        if refreshed.status == "CANCELLED":
+            raise ConflictError("Order is already cancelled.", code="ALREADY_CANCELLED")
+        raise ConflictError(
+            f"Order cannot be cancelled once it is {refreshed.status}.",
+            code="ORDER_NOT_CANCELLABLE",
+            details={"status": refreshed.status},
+        )
+
     db.add(
         OrderStatusHistory(
             id=f"osh_{uuid.uuid4().hex[:16]}",
@@ -1209,5 +1298,6 @@ def cancel_order(
         )
     )
     db.commit()
+    db.expire(order)
 
     return get_order(db, user, order_id)

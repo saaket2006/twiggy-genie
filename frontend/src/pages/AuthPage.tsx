@@ -170,7 +170,11 @@ export function AuthPage({ initialTab = 'login' }: { initialTab?: AuthTab }) {
       {/* Form panel */}
       <div className="flex flex-1 items-center justify-center p-6 sm:p-10">
         <div className="w-full max-w-md">
-          <div className="mb-6 flex rounded-2xl border border-[#E8E0D5] bg-[#F4EFE7] p-1">
+          <div
+            role="tablist"
+            aria-label="Authentication mode"
+            className="mb-6 flex rounded-2xl border border-[#E8E0D5] bg-[#F4EFE7] p-1"
+          >
             {(
               [
                 ['login', 'Sign in'],
@@ -181,6 +185,8 @@ export function AuthPage({ initialTab = 'login' }: { initialTab?: AuthTab }) {
               <button
                 key={key}
                 type="button"
+                role="tab"
+                aria-selected={tab === key}
                 onClick={() => {
                   setTab(key);
                   setError(null);
@@ -207,8 +213,9 @@ export function AuthPage({ initialTab = 'login' }: { initialTab?: AuthTab }) {
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-[#57534E]">Email</label>
+                  <label htmlFor="login-email" className="mb-1 block text-xs font-semibold text-[#57534E]">Email</label>
                   <input
+                    id="login-email"
                     type="email"
                     required
                     value={loginEmail}
@@ -219,8 +226,9 @@ export function AuthPage({ initialTab = 'login' }: { initialTab?: AuthTab }) {
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-[#57534E]">Password</label>
+                  <label htmlFor="login-password" className="mb-1 block text-xs font-semibold text-[#57534E]">Password</label>
                   <input
+                    id="login-password"
                     type="password"
                     required
                     value={loginPassword}
@@ -250,8 +258,9 @@ export function AuthPage({ initialTab = 'login' }: { initialTab?: AuthTab }) {
 
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-[#57534E]">Full name</label>
+                    <label htmlFor="signup-name" className="mb-1 block text-xs font-semibold text-[#57534E]">Full name</label>
                     <input
+                      id="signup-name"
                       type="text"
                       required
                       value={name}
@@ -261,8 +270,9 @@ export function AuthPage({ initialTab = 'login' }: { initialTab?: AuthTab }) {
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-[#57534E]">City</label>
+                    <label htmlFor="signup-city" className="mb-1 block text-xs font-semibold text-[#57534E]">City</label>
                     <select
+                      id="signup-city"
                       value={city}
                       onChange={(e) => setCity(e.target.value)}
                       className="w-full rounded-xl border border-[#E8E0D5] bg-[#FAF7F2] px-3 py-2 text-sm focus:border-[#D94E28] focus:bg-white focus:outline-none"
@@ -277,8 +287,9 @@ export function AuthPage({ initialTab = 'login' }: { initialTab?: AuthTab }) {
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-[#57534E]">Email</label>
+                  <label htmlFor="signup-email" className="mb-1 block text-xs font-semibold text-[#57534E]">Email</label>
                   <input
+                    id="signup-email"
                     type="email"
                     required
                     value={email}
@@ -290,8 +301,9 @@ export function AuthPage({ initialTab = 'login' }: { initialTab?: AuthTab }) {
 
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-[#57534E]">Password</label>
+                    <label htmlFor="signup-password" className="mb-1 block text-xs font-semibold text-[#57534E]">Password</label>
                     <input
+                      id="signup-password"
                       type="password"
                       required
                       minLength={6}
@@ -302,8 +314,9 @@ export function AuthPage({ initialTab = 'login' }: { initialTab?: AuthTab }) {
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-[#57534E]">Default budget (₹)</label>
+                    <label htmlFor="signup-budget" className="mb-1 block text-xs font-semibold text-[#57534E]">Default budget (₹)</label>
                     <input
+                      id="signup-budget"
                       type="number"
                       min={100}
                       step={50}
@@ -315,8 +328,9 @@ export function AuthPage({ initialTab = 'login' }: { initialTab?: AuthTab }) {
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-[#57534E]">Delivery address</label>
+                  <label htmlFor="signup-address" className="mb-1 block text-xs font-semibold text-[#57534E]">Delivery address</label>
                   <input
+                    id="signup-address"
                     type="text"
                     required
                     value={address}
@@ -391,8 +405,9 @@ export function AuthPage({ initialTab = 'login' }: { initialTab?: AuthTab }) {
 
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-[#57534E]">City</label>
+                    <label htmlFor="eval-city" className="mb-1 block text-xs font-semibold text-[#57534E]">City</label>
                     <select
+                      id="eval-city"
                       value={evalCity}
                       onChange={(e) => setEvalCity(e.target.value)}
                       className="w-full rounded-xl border border-[#E8E0D5] bg-[#FAF7F2] px-3 py-2 text-sm focus:border-[#D94E28] focus:bg-white focus:outline-none"
@@ -405,8 +420,9 @@ export function AuthPage({ initialTab = 'login' }: { initialTab?: AuthTab }) {
                     </select>
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-[#57534E]">Budget (₹)</label>
+                    <label htmlFor="eval-budget" className="mb-1 block text-xs font-semibold text-[#57534E]">Budget (₹)</label>
                     <input
+                      id="eval-budget"
                       type="number"
                       min={100}
                       step={50}

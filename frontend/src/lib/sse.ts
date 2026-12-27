@@ -1,5 +1,12 @@
-import { API_BASE, getStoredToken } from './api';
+import {
+  API_BASE,
+  createTimeoutSignal,
+  getStoredToken,
+  notifyUnauthorized,
+} from './api';
 import type { SSEEvent } from '../types/api';
+
+export const SSE_TIMEOUT_MS = 90_000;
 
 /**
  * Parse a single SSE block ("event: foo\ndata: {...}") into an SSEEvent.
@@ -54,6 +61,7 @@ export interface StreamChatOptions {
   message: string;
   conversationId?: string | null;
   signal?: AbortSignal;
+  timeoutMs?: number;
   onEvent: (event: SSEEvent) => void;
 }
 
@@ -61,6 +69,7 @@ export async function streamChat({
   message,
   conversationId,
   signal,
+  timeoutMs = SSE_TIMEOUT_MS,
   onEvent,
 }: StreamChatOptions): Promise<void> {
   const token = getStoredToken();
@@ -72,55 +81,88 @@ export async function streamChat({
     headers.Authorization = `Bearer ${token}`;
   }
 
-  const res = await fetch(`${API_BASE}/api/chat`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({
-      message,
-      conversation_id: conversationId || undefined,
-    }),
-    signal,
-  });
-
-  if (!res.ok) {
-    let errText = `Chat request failed (${res.status})`;
-    try {
-      const json = await res.json();
-      if (json && typeof json.detail === 'string') errText = json.detail;
-      else if (json && typeof json.message === 'string') errText = json.message;
-    } catch {
-      const text = await res.text().catch(() => '');
-      if (text) errText = text;
-    }
-    throw new Error(errText);
-  }
-
-  if (!res.body) {
-    throw new Error('Streaming response body is unavailable.');
-  }
-
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
+  const { signal: combinedSignal, cleanup } = createTimeoutSignal(timeoutMs, signal);
 
   try {
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const { events, remainder } = consumeSSEBuffer(buffer);
-      buffer = remainder;
-      for (const evt of events) {
-        onEvent(evt);
+    const res = await fetch(`${API_BASE}/api/chat`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        message,
+        conversation_id: conversationId || undefined,
+      }),
+      signal: combinedSignal,
+    });
+
+    if (!res.ok) {
+      let errText = `Chat request failed (${res.status})`;
+      const contentType = res.headers.get('content-type') || '';
+      if (contentType.includes('application/json')) {
+        const json = await res.json().catch(() => null);
+        if (json && typeof json === 'object') {
+          const obj = json as Record<string, unknown>;
+          if (typeof obj.detail === 'string') errText = obj.detail;
+          else if (typeof obj.message === 'string') errText = obj.message;
+          else if (typeof obj.error === 'string') errText = obj.error;
+        }
+      } else {
+        const text = await res.text().catch(() => '');
+        if (text) errText = text;
       }
+
+      if (res.status === 401 && token) {
+        notifyUnauthorized();
+      }
+      throw new Error(errText);
     }
 
-    buffer += decoder.decode();
-    if (buffer.trim()) {
-      const finalEvent = parseSSEBlock(buffer.trim());
-      if (finalEvent) onEvent(finalEvent);
+    if (!res.body) {
+      throw new Error('Streaming response body is unavailable.');
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let sawDone = false;
+    let sawError = false;
+
+    const emit = (evt: SSEEvent) => {
+      if (evt.event === 'done') sawDone = true;
+      if (evt.event === 'error') sawError = true;
+      onEvent(evt);
+    };
+
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const { events, remainder } = consumeSSEBuffer(buffer);
+        buffer = remainder;
+        for (const evt of events) {
+          emit(evt);
+        }
+      }
+
+      buffer += decoder.decode();
+      if (buffer.trim()) {
+        const finalEvent = parseSSEBlock(buffer.trim());
+        if (finalEvent) emit(finalEvent);
+      }
+
+      if (!sawDone && !sawError && !combinedSignal.aborted) {
+        onEvent({
+          event: 'error',
+          data: {
+            message: 'Connection ended before Genie finished responding. Output may be incomplete.',
+            truncated: true,
+          },
+        });
+      }
+    } finally {
+      reader.releaseLock();
     }
   } finally {
-    reader.releaseLock();
+    cleanup();
   }
 }

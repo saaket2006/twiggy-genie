@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   MapPin,
   Search,
@@ -35,6 +35,9 @@ export function DashboardPage() {
   const [selectedRestaurant, setSelectedRestaurant] = useState<Restaurant | null>(null);
   const [genieOpen, setGenieOpen] = useState(false);
 
+  const reqSeqRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
+
   useEffect(() => {
     const id = window.setTimeout(() => setDebouncedSearch(search.trim()), 250);
     return () => window.clearTimeout(id);
@@ -46,29 +49,53 @@ export function DashboardPage() {
     }
   }, [user?.city]);
 
+  useEffect(() => {
+    if (!genieOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setGenieOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [genieOpen]);
+
   const fetchRestaurants = useCallback(async () => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const seq = ++reqSeqRef.current;
+
     setLoading(true);
     setError(null);
     try {
-      const list = await api.listRestaurants({
-        city: city || undefined,
-        cuisine: cuisine || undefined,
-        query: debouncedSearch || undefined,
-        open_only: openOnly || undefined,
-        min_rating: minRating ? Number(minRating) : undefined,
-        max_price_band: maxPriceBand ? Number(maxPriceBand) : undefined,
-        max_eta_minutes: maxEta ? Number(maxEta) : undefined,
-      });
+      const list = await api.listRestaurants(
+        {
+          city: city || undefined,
+          cuisine: cuisine || undefined,
+          query: debouncedSearch || undefined,
+          open_only: openOnly || undefined,
+          min_rating: minRating ? Number(minRating) : undefined,
+          max_price_band: maxPriceBand ? Number(maxPriceBand) : undefined,
+          max_eta_minutes: maxEta ? Number(maxEta) : undefined,
+        },
+        controller.signal
+      );
+      if (seq !== reqSeqRef.current) return;
       setRestaurants(list);
     } catch (err) {
+      if ((err as Error)?.name === 'AbortError' || seq !== reqSeqRef.current) return;
       setError(err instanceof Error ? err.message : 'Could not load restaurants.');
     } finally {
-      setLoading(false);
+      if (seq === reqSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [city, cuisine, debouncedSearch, openOnly, minRating, maxPriceBand, maxEta]);
 
   useEffect(() => {
     fetchRestaurants();
+    return () => {
+      abortRef.current?.abort();
+    };
   }, [fetchRestaurants]);
 
   const availableCuisines = useMemo(() => {
@@ -317,8 +344,19 @@ export function DashboardPage() {
 
       {/* Quick Genie Side Drawer */}
       {genieOpen && (
-        <div className="fixed inset-0 z-50 flex justify-end bg-[#1C1917]/35 backdrop-blur-[2px]">
-          <div className="flex h-full w-full max-w-lg flex-col bg-[#FAF7F2] shadow-warm-lg">
+        <div
+          className="fixed inset-0 z-50 flex justify-end bg-[#1C1917]/35 backdrop-blur-[2px]"
+          role="presentation"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setGenieOpen(false);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Genie Assistant"
+            className="flex h-full w-full max-w-lg flex-col bg-[#FAF7F2] shadow-warm-lg"
+          >
             <div className="flex items-center justify-end border-b border-[#E8E0D5] bg-white px-3 py-2">
               <button
                 type="button"

@@ -99,6 +99,15 @@ _CANCEL_RE = re.compile(r"\bcancel\b", re.I)
 _VIEW_CART_RE = re.compile(r"\b(?:show|view|check|see|what(?:'s|\s+is)\s+in)\s+(?:my\s+)?cart\b", re.I)
 _CLEAR_CART_RE = re.compile(r"\b(?:clear|empty)\s+(?:my\s+)?cart\b", re.I)
 _CHEAPER_RE = re.compile(r"\b(?:cheaper|less\s+expensive|lower\s+price|budget\s+option|something\s+cheaper)\b", re.I)
+_REPLACE_RE = re.compile(
+    r"\b(?:replace|swap|change)\s+(?:the\s+)?(.+?)\s+(?:with|for|to)\s+(?:a\s+|an\s+|some\s+)?(.+?)(?:\.|$)",
+    re.I,
+)
+_RECOMMEND_RE = re.compile(
+    r"\b(?:suggest|recommend|recommendations?|find|show\s+me|what(?:'s|\s+is)\s+good|ideas?\s+for)\b",
+    re.I,
+)
+_ORDER_MUTATION_RE = re.compile(r"\b(?:order|add|get\s+me|buy|purchase|put\s+in\s+(?:my\s+)?cart)\b", re.I)
 _REMOVE_RE = re.compile(r"\bremove\s+(?:the\s+)?(first|1st|second|2nd|third|3rd|fourth|4th|last)\s+(?:item|dish)?\b", re.I)
 _MAKE_QTY_RE = re.compile(r"\bmake\s+(?:it|that|them)\s+(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\b", re.I)
 _ORDER_ID_RE = re.compile(r"\b(ORD-[A-Za-z0-9_-]+)\b", re.I)
@@ -162,19 +171,34 @@ _DISH_KEYWORDS = [
 ]
 
 
+def _get_setting(name: str, default: str | None = None) -> str | None:
+    val = os.getenv(name)
+    if val:
+        return val
+    try:
+        from app.core.config import get_settings
+
+        settings_val = getattr(get_settings(), name, None)
+        if settings_val:
+            return str(settings_val)
+    except Exception:
+        pass
+    return default
+
+
 def resolve_llm_config() -> tuple[str, str | None, str | None]:
     """Return (mode, provider, model_name). Honest detection with zero fake keys."""
-    configured = os.getenv("LLM_PROVIDER", "auto").strip().lower()
-    google_key = os.getenv("GOOGLE_API_KEY") or os.getenv("GEMINI_API_KEY")
-    openai_key = os.getenv("OPENAI_API_KEY")
-    anthropic_key = os.getenv("ANTHROPIC_API_KEY")
-    custom_model = os.getenv("LLM_MODEL") or None
+    configured = (_get_setting("LLM_PROVIDER", "auto") or "auto").strip().lower()
+    google_key = _get_setting("GOOGLE_API_KEY") or _get_setting("GEMINI_API_KEY")
+    openai_key = _get_setting("OPENAI_API_KEY")
+    anthropic_key = _get_setting("ANTHROPIC_API_KEY")
+    custom_model = _get_setting("LLM_MODEL") or None
 
     if configured in ("rule_based", "mock", "deterministic", "none"):
         return ("deterministic_fallback", "rule_based", None)
 
     if configured in ("gemini", "google") and google_key:
-        return ("llm", "gemini", custom_model or "gemini-2.0-flash")
+        return ("llm", "gemini", custom_model or "gemini-3.8-flash")
     if configured == "openai" and openai_key:
         return ("llm", "openai", custom_model or "gpt-4o-mini")
     if configured == "anthropic" and anthropic_key:
@@ -182,7 +206,7 @@ def resolve_llm_config() -> tuple[str, str | None, str | None]:
 
     if configured == "auto":
         if google_key:
-            return ("llm", "gemini", custom_model or "gemini-2.0-flash")
+            return ("llm", "gemini", custom_model or "gemini-3.8-flash")
         if openai_key:
             return ("llm", "openai", custom_model or "gpt-4o-mini")
         if anthropic_key:
@@ -196,16 +220,22 @@ def build_chat_model(provider: str, model_name: str) -> Any:
     if provider == "gemini":
         from langchain_google_genai import ChatGoogleGenerativeAI
 
-        api_key = os.getenv("GOOGLE_API_KEY") or os.getenv("GEMINI_API_KEY")
-        return ChatGoogleGenerativeAI(model=model_name, google_api_key=api_key, temperature=0)
+        api_key = _get_setting("GOOGLE_API_KEY") or _get_setting("GEMINI_API_KEY")
+        return ChatGoogleGenerativeAI(
+            model=model_name,
+            google_api_key=api_key,
+            temperature=0,
+            max_retries=1,
+            timeout=20,
+        )
     if provider == "openai":
         from langchain_openai import ChatOpenAI
 
-        return ChatOpenAI(model=model_name, temperature=0)
+        return ChatOpenAI(model=model_name, api_key=_get_setting("OPENAI_API_KEY"), temperature=0)
     if provider == "anthropic":
         from langchain_anthropic import ChatAnthropic
 
-        return ChatAnthropic(model=model_name, temperature=0)
+        return ChatAnthropic(model=model_name, api_key=_get_setting("ANTHROPIC_API_KEY"), temperature=0)
     raise ValueError(f"Unsupported LLM provider: {provider}")
 
 
@@ -237,6 +267,9 @@ def parse_intent(
         "wants_light": False,
         "wants_spicy": False,
         "wants_cheaper": False,
+        "is_recommendation_only": False,
+        "replace_target": None,
+        "replacement_query": None,
         "is_confirm": False,
         "is_budget_confirm": False,
         "is_cancel_order": False,
@@ -306,6 +339,21 @@ def parse_intent(
         intent["action"] = "cheaper_alternative"
         intent["wants_cheaper"] = True
         return intent
+
+    replace_match = _REPLACE_RE.search(text)
+    if replace_match:
+        target = replace_match.group(1).strip()
+        replacement = replace_match.group(2).strip()
+        if target and replacement:
+            intent["action"] = "replace_item"
+            intent["replace_target"] = target
+            intent["replacement_query"] = replacement
+            intent["dish_query"] = replacement.lower()
+            return intent
+
+    # Separate browse/recommendation intent from cart-mutating ordering requests
+    if _RECOMMEND_RE.search(lower) and not _ORDER_MUTATION_RE.search(lower):
+        intent["is_recommendation_only"] = True
 
     # 4. Ambiguous / underspecified queries
     if norm in _AMBIGUOUS_PHRASES or len(norm) <= 2:
@@ -443,5 +491,7 @@ def parse_intent(
         intent["clarification_reason"] = (
             "Could you tell me what dish or cuisine you'd like, and any budget or spice preference?"
         )
+    elif intent.get("is_recommendation_only"):
+        intent["action"] = "recommend"
 
     return intent

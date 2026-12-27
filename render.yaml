@@ -1,0 +1,37 @@
+# Render Blueprint for Twiggy Genie Backend (FastAPI + Remote Streamable HTTP /mcp)
+# Note: Free web services sleep after 15 min of inactivity (~30-60s cold start).
+# Pair with Neon / Supabase free-tier PostgreSQL (recommended so data does not expire after 30 days).
+
+services:
+  - type: web
+    name: twiggy-genie-backend
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: .
+    plan: free
+    healthCheckPath: /api/ready
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false # Set to your Neon / Supabase / Render PostgreSQL URL (?sslmode=require)
+      - key: SECRET_KEY
+        generateValue: true
+      - key: SEED_ON_STARTUP
+        value: "false" # Run one-time explicit seed after migrations: python /app/scripts/seed_db.py
+      - key: ALLOWED_ORIGINS
+        sync: false # Exact HTTPS frontend origin, e.g. https://twiggy-genie.vercel.app
+      - key: EVAL_TOKEN_ENABLED
+        value: "false"
+      - key: RATE_LIMIT_ENABLED
+        value: "true"
+      - key: MCP_ENABLE_DNS_REBINDING_PROTECTION
+        value: "true"
+      - key: MCP_ALLOWED_HOSTS
+        sync: false # e.g. twiggy-genie-backend.onrender.com,localhost,127.0.0.1
+      - key: LLM_PROVIDER
+        value: gemini
+      - key: LLM_MODEL
+        value: gemini-3.5-flash-lite
+      - key: GOOGLE_API_KEY
+        sync: false # Your Google AI Studio key

@@ -10,22 +10,29 @@ from pathlib import Path
 from alembic import context
 from sqlalchemy import engine_from_config, pool
 
-# Ensure repository root is importable for `backend.app.*`.
+# Ensure both `app.*` (when run from backend/ or Docker) and `backend.app.*`
+# (when run from repo root) are importable.
+BACKEND_DIR = Path(__file__).resolve().parents[1]
 REPO_ROOT = Path(__file__).resolve().parents[2]
-if str(REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(REPO_ROOT))
+for _p in (str(REPO_ROOT), str(BACKEND_DIR)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
-import backend.app.models  # noqa: E402, F401
-from backend.app.core.database import Base, get_database_url  # noqa: E402
+try:
+    import app.models  # noqa: E402, F401
+    from app.core.database import Base, get_database_url  # noqa: E402
+except ImportError:
+    import backend.app.models  # noqa: E402, F401
+    from backend.app.core.database import Base, get_database_url  # noqa: E402
 
 config = context.config
 
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-# Allow DATABASE_URL env var to override alembic.ini.
+# Resolve database URL from DATABASE_URL env var, alembic.ini, or app settings.
 db_url = os.getenv("DATABASE_URL") or config.get_main_option("sqlalchemy.url") or get_database_url()
-config.set_main_option("sqlalchemy.url", db_url)
+config.set_main_option("sqlalchemy.url", db_url.replace("%", "%%"))
 
 target_metadata = Base.metadata
 

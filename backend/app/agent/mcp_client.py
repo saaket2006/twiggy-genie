@@ -23,14 +23,18 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import time
+from contextlib import AsyncExitStack
 from typing import Any, Callable
 
 import httpx
 from sqlalchemy.orm import Session
 
 from .state import detect_prompt_injection, sanitize_for_trace, strip_injection_from_display
+
+logger = logging.getLogger(__name__)
 
 MCP_TOOL_NAMES = (
     "search_restaurants",
@@ -44,7 +48,23 @@ MCP_TOOL_NAMES = (
 )
 
 
-def _summarize_tool_result(tool_name: str, result: dict[str, Any]) -> str:
+def _get_cart_restaurant_info(cart: dict[str, Any] | None) -> tuple[str | None, str | None]:
+    """Read nested cart.restaurant.{id,name} (matching commerce/service.py contract)."""
+    if not isinstance(cart, dict):
+        return (None, None)
+    rest = cart.get("restaurant") or {}
+    if isinstance(rest, dict):
+        rid = rest.get("id")
+        rname = rest.get("name")
+        return (rid, rname)
+    return (None, None)
+
+
+def _summarize_tool_result(
+    tool_name: str,
+    result: dict[str, Any],
+    args: dict[str, Any] | None = None,
+) -> str:
     if result.get("error"):
         return str(result["error"])[:180]
     if tool_name == "search_restaurants":
@@ -54,12 +74,29 @@ def _summarize_tool_result(tool_name: str, result: dict[str, Any]) -> str:
         items = result.get("dishes") or result.get("items") or []
         return f"Loaded {len(items)} menu dishes"
     if tool_name == "add_to_cart":
-        item = result.get("added_item") or result.get("item") or {}
-        name = item.get("dish_name") or item.get("name") or "item"
-        return f"Added {name} to cart"
+        args = args or {}
+        req_dish_id = args.get("dish_id")
+        req_qty = int(args.get("quantity") or 1)
+        # Check explicit added_item/item first, otherwise match dish_id inside returned view_cart payload
+        item = result.get("added_item") or result.get("item")
+        if not item and req_dish_id:
+            for ci in result.get("items") or []:
+                if isinstance(ci, dict) and ci.get("dish_id") == req_dish_id:
+                    item = ci
+                    break
+        if isinstance(item, dict):
+            name = item.get("dish_name") or item.get("name") or str(req_dish_id or "item")
+            qty = item.get("quantity") or req_qty
+            return f"Added {qty}× {name} to cart"
+        if req_dish_id:
+            return f"Added {req_qty}× {req_dish_id} to cart"
+        return f"Added {req_qty}× item to cart"
     if tool_name == "view_cart":
         items = result.get("items") or []
         total = result.get("total", 0)
+        _, rest_name = _get_cart_restaurant_info(result)
+        if rest_name and items:
+            return f"Cart ({rest_name}): {len(items)} line item(s), total ₹{total}"
         return f"Cart has {len(items)} line item(s), total ₹{total}"
     if tool_name == "preview_order":
         cid = result.get("confirmation_id", "")
@@ -118,13 +155,27 @@ class TwiggyMCPClient:
         self.on_event = on_event
         self.tool_trace: list[dict[str, Any]] = []
         self.injection_detected_count = 0
-        self.transport_used = "embedded_mcp"
+        self.transport_used: str = "embedded_mcp"
+        self.fallback_reason: str | None = None
         self._http_checked = False
         self._http_available = False
+        self._http_stack: AsyncExitStack | None = None
+        self._http_session: Any | None = None
 
     def _emit(self, event: str, data: dict[str, Any]) -> None:
         if self.on_event is not None:
             self.on_event({"event": event, "data": data})
+
+    async def aclose(self) -> None:
+        """Close any persistent Streamable HTTP MCP session opened during this turn."""
+        if self._http_stack is not None:
+            try:
+                await self._http_stack.aclose()
+            except Exception as exc:
+                logger.warning("Failed to cleanly close HTTP MCP session: %s", exc)
+            finally:
+                self._http_stack = None
+                self._http_session = None
 
     async def _check_http_reachable(self) -> bool:
         if not self.mcp_url or not (self.prefer_http or self._auto_http):
@@ -144,36 +195,57 @@ class TwiggyMCPClient:
                 )
                 # Any HTTP response except 404/connection error means something is listening
                 self._http_available = resp.status_code != 404
-        except Exception:
+        except Exception as exc:
             self._http_available = False
+            logger.debug("HTTP MCP probe failed for %s: %s", self.mcp_url, exc)
         return self._http_available
 
-    async def _call_via_http(self, tool_name: str, args: dict[str, Any]) -> dict[str, Any]:
+    async def _ensure_http_session(self) -> Any:
+        """Open and reuse a single Streamable HTTP ClientSession per turn."""
+        if self._http_session is not None:
+            return self._http_session
         from mcp import ClientSession
         from mcp.client.streamable_http import streamablehttp_client
 
+        stack = AsyncExitStack()
         headers = {"Authorization": f"Bearer {self.token}"}
-        async with streamablehttp_client(self.mcp_url, headers=headers) as (read, write, _):
-            async with ClientSession(read, write) as session:
-                await session.initialize()
-                result = await session.call_tool(tool_name, args)
-                if getattr(result, "isError", False):
-                    text_parts = [c.text for c in result.content if hasattr(c, "text")]
-                    return {"error": " ".join(text_parts) or f"Tool {tool_name} failed"}
-                if getattr(result, "structuredContent", None) is not None:
-                    sc = result.structuredContent
-                    return sc if isinstance(sc, dict) else {"result": sc}
-                for content in result.content:
-                    if hasattr(content, "text") and content.text:
-                        try:
-                            parsed = json.loads(content.text)
-                            return parsed if isinstance(parsed, dict) else {"result": parsed}
-                        except json.JSONDecodeError:
-                            return {"text": content.text}
-                return {"ok": True}
+        try:
+            read, write, _ = await stack.enter_async_context(
+                streamablehttp_client(self.mcp_url, headers=headers)
+            )
+            session = await stack.enter_async_context(ClientSession(read, write))
+            await session.initialize()
+        except Exception:
+            await stack.aclose()
+            raise
+        self._http_stack = stack
+        self._http_session = session
+        return session
 
-    def _call_via_embedded_mcp(self, tool_name: str, args: dict[str, Any]) -> dict[str, Any]:
-        """Invoke the exact registered MCP tool handler in-process with the auth contextvar."""
+    async def _call_via_http(self, tool_name: str, args: dict[str, Any]) -> dict[str, Any]:
+        session = await self._ensure_http_session()
+        result = await session.call_tool(tool_name, args)
+        if getattr(result, "isError", False):
+            text_parts = [c.text for c in result.content if hasattr(c, "text")]
+            return {"error": " ".join(text_parts) or f"Tool {tool_name} failed"}
+        if getattr(result, "structuredContent", None) is not None:
+            sc = result.structuredContent
+            return sc if isinstance(sc, dict) else {"result": sc}
+        for content in result.content:
+            if hasattr(content, "text") and content.text:
+                try:
+                    parsed = json.loads(content.text)
+                    return parsed if isinstance(parsed, dict) else {"result": parsed}
+                except json.JSONDecodeError:
+                    return {"text": content.text}
+        return {"ok": True}
+
+    def _call_via_embedded_mcp(self, tool_name: str, args: dict[str, Any]) -> tuple[dict[str, Any], str]:
+        """Invoke the exact registered MCP tool handler in-process with the auth contextvar.
+
+        Returns ``(result, transport_label)`` so callers never hide fallbacks silently.
+        """
+        fallback_reason: str | None = None
         try:
             from app.core.database import SessionLocal
             from app.mcp.auth import authenticated_user_context
@@ -193,19 +265,27 @@ class TwiggyMCPClient:
                 with authenticated_user_context(self.user.id):
                     result = tool_fn(**args)
                     if asyncio.iscoroutine(result):
-                        return {"error": "Async embedded MCP tool requires await"}
-                    if isinstance(result, dict):
-                        return result
-                    return {"result": result}
-        except ImportError:
-            pass
+                        return ({"error": "Async embedded MCP tool requires await"}, "embedded_mcp")
+                    return (result if isinstance(result, dict) else {"result": result}, "embedded_mcp")
+            fallback_reason = (
+                "isolated_test_db_bind_mismatch" if not same_db else f"mcp_tool_{tool_name}_unavailable"
+            )
+        except ImportError as exc:
+            fallback_reason = f"embedded_mcp_import_error:{exc.name}"
         except Exception as exc:
             msg = str(exc).strip()
             if msg:
-                return {"error": msg}
+                return ({"error": msg}, "embedded_mcp")
+            fallback_reason = f"embedded_mcp_error:{type(exc).__name__}"
 
-        # Exact same shared commerce service contract (used in isolated test DBs or fallback)
-        return self._call_via_commerce_service(tool_name, args)
+        if fallback_reason:
+            self.fallback_reason = fallback_reason
+            logger.warning(
+                "MCP tool '%s' falling back to commerce_service_fallback (%s)",
+                tool_name,
+                fallback_reason,
+            )
+        return (self._call_via_commerce_service(tool_name, args), "commerce_service_fallback")
 
     def _call_via_commerce_service(self, tool_name: str, args: dict[str, Any]) -> dict[str, Any]:
         from app.commerce import service as commerce
@@ -228,20 +308,31 @@ class TwiggyMCPClient:
         sanitized_args = sanitize_for_trace(clean_args)
         self._emit("tool_start", {"tool": tool_name, "args": sanitized_args})
         t0 = time.perf_counter()
+        call_transport = "embedded_mcp"
+        call_fallback_reason: str | None = None
 
         try:
             if await self._check_http_reachable():
-                self.transport_used = "streamable_http_mcp"
+                call_transport = "http_mcp"
                 try:
                     raw_result = await self._call_via_http(tool_name, clean_args)
-                except Exception:
+                    self.transport_used = "http_mcp"
+                except Exception as http_exc:
                     if self.prefer_http:
                         raise
-                    self.transport_used = "embedded_mcp"
-                    raw_result = self._call_via_embedded_mcp(tool_name, clean_args)
+                    call_fallback_reason = f"http_mcp_error:{type(http_exc).__name__}"
+                    self.fallback_reason = call_fallback_reason
+                    logger.warning(
+                        "HTTP MCP call failed for '%s' (%s); falling back to embedded MCP.",
+                        tool_name,
+                        call_fallback_reason,
+                    )
+                    await self.aclose()
+                    raw_result, call_transport = self._call_via_embedded_mcp(tool_name, clean_args)
+                    self.transport_used = call_transport
             else:
-                self.transport_used = "embedded_mcp"
-                raw_result = self._call_via_embedded_mcp(tool_name, clean_args)
+                raw_result, call_transport = self._call_via_embedded_mcp(tool_name, clean_args)
+                self.transport_used = call_transport
         except Exception as exc:
             raw_result = {"error": f"{type(exc).__name__}: {str(exc)[:200]}"}
 
@@ -252,18 +343,20 @@ class TwiggyMCPClient:
             self.injection_detected_count += 1
 
         is_error = bool(raw_result.get("error"))
-        summary = _summarize_tool_result(tool_name, raw_result)
+        summary = _summarize_tool_result(tool_name, raw_result, args=clean_args)
         sanitized_data = sanitize_for_trace(_scrub_untrusted_descriptions(raw_result))
 
-        trace_entry = {
+        trace_entry: dict[str, Any] = {
             "tool": tool_name,
             "args": sanitized_args,
             "status": "error" if is_error else "ok",
             "summary": summary,
             "latency_ms": latency_ms,
-            "transport": self.transport_used,
+            "transport": call_transport,
             "data": sanitized_data,
         }
+        if call_fallback_reason or (call_transport == "commerce_service_fallback" and self.fallback_reason):
+            trace_entry["fallback_reason"] = call_fallback_reason or self.fallback_reason
         self.tool_trace.append(trace_entry)
         self._emit(
             "tool_end",
@@ -271,6 +364,7 @@ class TwiggyMCPClient:
                 "tool": tool_name,
                 "status": trace_entry["status"],
                 "summary": summary,
+                "transport": call_transport,
                 "data": sanitized_data,
             },
         )
@@ -301,15 +395,15 @@ class TwiggyMCPClient:
                     "args": sanitized_args,
                     "status": "ok",
                     "summary": summary,
-                    "transport": "commerce_service",
+                    "transport": "commerce_service_cart_edit",
                     "data": sanitized_data,
                 }
             )
-            self._emit("tool_end", {"tool": "remove_from_cart", "status": "ok", "summary": summary, "data": sanitized_data})
+            self._emit("tool_end", {"tool": "remove_from_cart", "status": "ok", "summary": summary, "transport": "commerce_service_cart_edit", "data": sanitized_data})
             return res
         except Exception as exc:
             err = {"error": str(exc)}
-            self._emit("tool_end", {"tool": "remove_from_cart", "status": "error", "summary": str(exc), "data": err})
+            self._emit("tool_end", {"tool": "remove_from_cart", "status": "error", "summary": str(exc), "transport": "commerce_service_cart_edit", "data": err})
             return err
 
     async def update_cart_item_qty(self, dish_id: str, quantity: int) -> dict[str, Any]:
@@ -328,15 +422,43 @@ class TwiggyMCPClient:
                     "args": sanitized_args,
                     "status": "ok",
                     "summary": summary,
-                    "transport": "commerce_service",
+                    "transport": "commerce_service_cart_edit",
                     "data": sanitized_data,
                 }
             )
-            self._emit("tool_end", {"tool": "update_cart_item", "status": "ok", "summary": summary, "data": sanitized_data})
+            self._emit("tool_end", {"tool": "update_cart_item", "status": "ok", "summary": summary, "transport": "commerce_service_cart_edit", "data": sanitized_data})
             return res
         except Exception as exc:
             err = {"error": str(exc)}
-            self._emit("tool_end", {"tool": "update_cart_item", "status": "error", "summary": str(exc), "data": err})
+            self._emit("tool_end", {"tool": "update_cart_item", "status": "error", "summary": str(exc), "transport": "commerce_service_cart_edit", "data": err})
+            return err
+
+    async def replace_cart_item(self, old_dish_id: str, new_dish_id: str, quantity: int = 1) -> dict[str, Any]:
+        """Helper used by deterministic 'replace <item> with <new item>' turns via shared service."""
+        from app.commerce import service as commerce
+
+        sanitized_args = {"old_dish_id": old_dish_id, "new_dish_id": new_dish_id, "quantity": quantity}
+        self._emit("tool_start", {"tool": "replace_cart_item", "args": sanitized_args})
+        try:
+            commerce.remove_from_cart(self.db, self.user, old_dish_id)
+            res = commerce.add_to_cart(self.db, self.user, new_dish_id, quantity=quantity)
+            summary = f"Replaced {old_dish_id} with {quantity}× {new_dish_id}"
+            sanitized_data = sanitize_for_trace(res)
+            self.tool_trace.append(
+                {
+                    "tool": "replace_cart_item",
+                    "args": sanitized_args,
+                    "status": "ok",
+                    "summary": summary,
+                    "transport": "commerce_service_cart_edit",
+                    "data": sanitized_data,
+                }
+            )
+            self._emit("tool_end", {"tool": "replace_cart_item", "status": "ok", "summary": summary, "transport": "commerce_service_cart_edit", "data": sanitized_data})
+            return res
+        except Exception as exc:
+            err = {"error": str(exc)}
+            self._emit("tool_end", {"tool": "replace_cart_item", "status": "error", "summary": str(exc), "transport": "commerce_service_cart_edit", "data": err})
             return err
 
     async def clear_cart(self) -> dict[str, Any]:
@@ -352,13 +474,13 @@ class TwiggyMCPClient:
                     "args": {},
                     "status": "ok",
                     "summary": "Cleared cart",
-                    "transport": "commerce_service",
+                    "transport": "commerce_service_cart_edit",
                     "data": sanitized_data,
                 }
             )
-            self._emit("tool_end", {"tool": "clear_cart", "status": "ok", "summary": "Cleared cart", "data": sanitized_data})
+            self._emit("tool_end", {"tool": "clear_cart", "status": "ok", "summary": "Cleared cart", "transport": "commerce_service_cart_edit", "data": sanitized_data})
             return res
         except Exception as exc:
             err = {"error": str(exc)}
-            self._emit("tool_end", {"tool": "clear_cart", "status": "error", "summary": str(exc), "data": err})
+            self._emit("tool_end", {"tool": "clear_cart", "status": "error", "summary": str(exc), "transport": "commerce_service_cart_edit", "data": err})
             return err

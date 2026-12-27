@@ -54,6 +54,10 @@ export interface EvalTokenPayload {
   budget: number;
 }
 
+export interface EvalTokenResponse {
+  token: string;
+}
+
 export interface ProfileUpdatePayload {
   name?: string;
   city?: string;
@@ -87,21 +91,25 @@ export interface Dish {
   jain_friendly: boolean;
   spice_level: number;
   allergens: string[] | null;
+  allergen_info_missing?: boolean;
   price: number;
   prep_minutes: number;
   rating: number;
+  eta_minutes?: number | null;
   allowed?: boolean;
-  blocked_reasons?: string[];
-  diet_ok?: boolean;
-  allergen_ok?: boolean;
+  blocked_reason?: string | null;
+  blocked_code?: string | null;
 }
 
 export interface MenuResponse {
   restaurant?: Restaurant;
-  items?: Dish[];
   dishes?: Dish[];
+  items?: Dish[];
   filtered_out?: Dish[];
+  count?: number;
   filtered_out_count?: number;
+  user_diet?: DietType;
+  user_allergens?: string[];
   total_count?: number;
 }
 
@@ -210,7 +218,6 @@ export interface ToolTraceEntry {
   args: Record<string, unknown>;
   status: 'running' | 'ok' | 'error';
   summary?: string;
-  data?: unknown;
   timestamp: string;
 }
 

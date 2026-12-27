@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Clock,
@@ -47,18 +47,31 @@ export function MenuDrawer({ restaurant, onClose }: MenuDrawerProps) {
   const [maxPrice, setMaxPrice] = useState<string>('');
   const [showFilteredOut, setShowFilteredOut] = useState(false);
 
+  const reqSeqRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
+
   const fetchMenu = useCallback(async () => {
     if (!restaurant) return;
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const seq = ++reqSeqRef.current;
+
     setLoading(true);
     setError(null);
     try {
-      const res = await api.getMenu(restaurant.id, {
-        veg_only: vegOnly || undefined,
-        jain_only: jainOnly || undefined,
-        max_spice: maxSpice === '' ? undefined : maxSpice,
-        max_price: maxPrice ? Number(maxPrice) : undefined,
-        include_filtered_out: showFilteredOut || undefined,
-      });
+      const res = await api.getMenu(
+        restaurant.id,
+        {
+          veg_only: vegOnly || undefined,
+          jain_only: jainOnly || undefined,
+          max_spice: maxSpice === '' ? undefined : maxSpice,
+          max_price: maxPrice ? Number(maxPrice) : undefined,
+          include_filtered_out: showFilteredOut || undefined,
+        },
+        controller.signal
+      );
+      if (seq !== reqSeqRef.current) return;
       const list = Array.isArray(res.items)
         ? res.items
         : Array.isArray(res.dishes)
@@ -67,9 +80,12 @@ export function MenuDrawer({ restaurant, onClose }: MenuDrawerProps) {
       setDishes(list);
       setFilteredOut(Array.isArray(res.filtered_out) ? res.filtered_out : []);
     } catch (err) {
+      if ((err as Error)?.name === 'AbortError' || seq !== reqSeqRef.current) return;
       setError(err instanceof Error ? err.message : 'Failed to load menu.');
     } finally {
-      setLoading(false);
+      if (seq === reqSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [restaurant, vegOnly, jainOnly, maxSpice, maxPrice, showFilteredOut]);
 
@@ -78,6 +94,9 @@ export function MenuDrawer({ restaurant, onClose }: MenuDrawerProps) {
       setCartError(null);
       fetchMenu();
     }
+    return () => {
+      abortRef.current?.abort();
+    };
   }, [restaurant, fetchMenu]);
 
   useEffect(() => {
@@ -109,8 +128,19 @@ export function MenuDrawer({ restaurant, onClose }: MenuDrawerProps) {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-[#1C1917]/35 backdrop-blur-[2px]">
-      <div className="flex h-full w-full max-w-2xl flex-col bg-[#FAF7F2] shadow-warm-lg">
+    <div
+      className="fixed inset-0 z-50 flex justify-end bg-[#1C1917]/35 backdrop-blur-[2px]"
+      role="presentation"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={`${restaurant.name} menu`}
+        className="flex h-full w-full max-w-2xl flex-col bg-[#FAF7F2] shadow-warm-lg"
+      >
         {/* Header */}
         <div className="flex items-start justify-between gap-4 border-b border-[#E8E0D5] bg-white px-6 py-5">
           <div className="min-w-0">
@@ -239,12 +269,13 @@ export function MenuDrawer({ restaurant, onClose }: MenuDrawerProps) {
             <div className="space-y-3">
               {dishes.map((dish) => {
                 const allergens = dish.allergens;
-                const hasUnknownAllergens = allergens === null;
+                const hasUnknownAllergens =
+                  allergens === null || Boolean(dish.allergen_info_missing);
                 const matchingAllergens = (allergens || []).filter((a) =>
                   userAllergens.has(a.toLowerCase())
                 );
-                const blockedReasons = dish.blocked_reasons || [];
-                const isBlocked = dish.allowed === false || blockedReasons.length > 0;
+                const blockedReason = dish.blocked_reason || null;
+                const isBlocked = dish.allowed === false || Boolean(blockedReason);
 
                 return (
                   <div
@@ -294,9 +325,9 @@ export function MenuDrawer({ restaurant, onClose }: MenuDrawerProps) {
                             ))}
                         </div>
 
-                        {blockedReasons.length > 0 && (
+                        {blockedReason && (
                           <p className="mt-1.5 text-[11px] font-medium text-[#991B1B]">
-                            Blocked: {blockedReasons.join(' • ')}
+                            Blocked: {blockedReason}
                           </p>
                         )}
                       </div>
@@ -333,9 +364,9 @@ export function MenuDrawer({ restaurant, onClose }: MenuDrawerProps) {
                       >
                         <div>
                           <span className="font-semibold text-[#1C1917]">{dish.name}</span>
-                          {dish.blocked_reasons && dish.blocked_reasons.length > 0 && (
+                          {dish.blocked_reason && (
                             <p className="mt-0.5 text-[11px] text-[#991B1B]">
-                              {dish.blocked_reasons.join(' • ')}
+                              {dish.blocked_reason}
                             </p>
                           )}
                         </div>
