@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -44,15 +44,19 @@ def readiness_check(request: Request, db: Session = Depends(get_db)) -> JSONResp
     return JSONResponse(status_code=200 if is_ready else 503, content=payload)
 
 
-@router.get("/api/health")
-def health_check(request: Request, db: Session = Depends(get_db)) -> JSONResponse:
+@router.api_route("/api/health", methods=["GET", "HEAD"])
+def health_check(request: Request, db: Session = Depends(get_db)) -> Response:
     """Health check verifying database connectivity (HTTP 503 on failure)."""
     db_status = _check_database(db)
     is_healthy = db_status == "ok"
+    status_code = 200 if is_healthy else 503
     payload = {
         "status": "ok" if is_healthy else "degraded",
         "app": get_settings().APP_NAME,
         "database": db_status,
         "mcp_mounted": bool(getattr(request.app.state, "mcp_mounted", False)),
     }
-    return JSONResponse(status_code=200 if is_healthy else 503, content=payload)
+    response = JSONResponse(status_code=status_code, content=payload)
+    if request.method == "HEAD":
+        return Response(status_code=status_code, headers=dict(response.headers))
+    return response
