@@ -505,7 +505,7 @@ export function LandingPage() {
                 Twiggy <span className="text-[#D94E28]">Genie</span>
               </p>
               <p className="text-xs text-[#78716C]">
-                © {new Date().getFullYear()} Twiggy Genie. All rights reserved.
+                © {new Date().getFullYear()} Twiggy Genie | Saaket Baldawa. All rights reserved.
               </p>
             </div>
           </div>
