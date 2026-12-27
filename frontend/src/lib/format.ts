@@ -14,7 +14,12 @@ export function formatEta(minutes: number | null | undefined): string {
   if (minutes === null || minutes === undefined || Number.isNaN(minutes)) {
     return '—';
   }
-  return `${Math.round(minutes)} min`;
+  const rounded = Math.round(minutes);
+  if (rounded > 180) {
+    const hours = Math.round(rounded / 60);
+    return `Cross-city (~${hours}h)`;
+  }
+  return `${rounded} min`;
 }
 
 export function formatTimeRemaining(expiresAt: string | null | undefined, nowMs = Date.now()): string {

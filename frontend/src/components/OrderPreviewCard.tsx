@@ -92,7 +92,7 @@ export function OrderPreviewCard({
             </h4>
             <p className="mt-1 text-xs text-[#165A42]">
               Order <span className="font-mono font-semibold">{orderId}</span> •{' '}
-              {formatINR(placedOrder.total)} • ETA {formatEta(placedOrder.eta_minutes)}
+              {formatINR(placedOrder.total)} • ETA {formatEta(placedOrder.eta_minutes)} (simulated)
             </p>
           </div>
         </div>

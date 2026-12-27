@@ -33,6 +33,7 @@ export function OrdersPage() {
   const [loading, setLoading] = useState(true);
   const [refreshingId, setRefreshingId] = useState<string | null>(null);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
+  const [confirmCancelId, setConfirmCancelId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const loadOrders = useCallback(async () => {
@@ -219,7 +220,7 @@ export function OrdersPage() {
                     </h2>
                     <p className="mt-0.5 text-xs text-[#78716C]">
                       {formatRelativeTime(order.created_at)}
-                      {order.eta_minutes ? ` • ETA ${formatEta(order.eta_minutes)}` : ''}
+                      {order.eta_minutes ? ` • ETA ${formatEta(order.eta_minutes)} (simulated)` : ''}
                     </p>
                   </div>
 
@@ -270,13 +271,37 @@ export function OrdersPage() {
                   )}
 
                   {canCancel && (
-                    <div className="flex justify-end">
-                      <button
-                        type="button"
-                        onClick={() => handleCancel(id)}
-                        disabled={cancellingId === id}
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-[#FCA5A5] bg-[#FEF2F2] px-3.5 py-2 text-xs font-semibold text-[#991B1B] transition hover:bg-[#FEE2E2] disabled:opacity-60"
-                      >
+                    <div className="flex flex-wrap items-center justify-end gap-2">
+                      {confirmCancelId === id ? (
+                        <>
+                          <span className="text-xs font-medium text-[#78716C]">Cancel this order?</span>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmCancelId(null)}
+                            disabled={cancellingId === id}
+                            className="rounded-xl border border-[#E8E0D5] bg-white px-3 py-1.5 text-xs font-semibold text-[#57534E] transition hover:bg-[#F4EFE7]"
+                          >
+                            Keep order
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setConfirmCancelId(null);
+                              handleCancel(id);
+                            }}
+                            disabled={cancellingId === id}
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-[#991B1B] px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-[#7F1D1D] disabled:opacity-60"
+                          >
+                            Confirm cancel
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmCancelId(id)}
+                          disabled={cancellingId === id}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-[#FCA5A5] bg-[#FEF2F2] px-3.5 py-2 text-xs font-semibold text-[#991B1B] transition hover:bg-[#FEE2E2] disabled:opacity-60"
+                        >
                         {cancellingId === id ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />
                         ) : (
@@ -284,6 +309,7 @@ export function OrdersPage() {
                         )}
                         Cancel Order
                       </button>
+                      )}
                     </div>
                   )}
 

@@ -20,6 +20,52 @@ function makeId(prefix = 'msg'): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
+function renderInlineMarkdown(text: string): React.ReactNode[] {
+  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return (
+        <strong key={idx} className="font-semibold text-[#1C1917]">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
+      return (
+        <code
+          key={idx}
+          className="rounded bg-[#F4EFE7] px-1 py-0.5 font-mono text-[12px] text-[#B83B19]"
+        >
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    return part;
+  });
+}
+
+function renderMarkdown(text: string): React.ReactNode {
+  const lines = text.split('\n');
+  return (
+    <div className="space-y-1 break-words">
+      {lines.map((line, i) => {
+        const trimmed = line.trim();
+        if (!trimmed) return <div key={i} className="h-1.5" />;
+        const bulletMatch = trimmed.match(/^[-*]\s+(.*)$/);
+        if (bulletMatch) {
+          return (
+            <div key={i} className="flex items-start gap-2 pl-1">
+              <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-[#D94E28]" />
+              <span>{renderInlineMarkdown(bulletMatch[1])}</span>
+            </div>
+          );
+        }
+        return <p key={i}>{renderInlineMarkdown(line)}</p>;
+      })}
+    </div>
+  );
+}
+
 interface GenieChatPanelProps {
   compact?: boolean;
   onClose?: () => void;
@@ -284,9 +330,12 @@ export function GenieChatPanel({ compact = false }: GenieChatPanelProps) {
                     </div>
                   )}
 
-                  {msg.content && (
-                    <div className="whitespace-pre-wrap break-words">{msg.content}</div>
-                  )}
+                  {msg.content &&
+                    (msg.role === 'assistant' ? (
+                      renderMarkdown(msg.content)
+                    ) : (
+                      <div className="whitespace-pre-wrap break-words">{msg.content}</div>
+                    ))}
 
                   {msg.error && (
                     <ErrorBanner message={msg.error} className="mt-2" />

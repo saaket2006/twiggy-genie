@@ -100,9 +100,19 @@ export function AllergenChip({
 }
 
 export function EtaBadge({ minutes }: { minutes?: number | null }) {
+  const isCrossCity = typeof minutes === 'number' && !Number.isNaN(minutes) && Math.round(minutes) > 180;
   return (
-    <span className="inline-flex items-center gap-1 rounded-full bg-[#F4EFE7] px-2.5 py-0.5 text-xs font-medium text-[#1C1917]">
-      <Clock className="h-3 w-3 text-[#D94E28]" />
+    <span
+      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium ${
+        isCrossCity ? 'bg-[#FEF3C7] text-[#92400E]' : 'bg-[#F4EFE7] text-[#1C1917]'
+      }`}
+      title={
+        isCrossCity
+          ? 'Simulated ETA from your saved delivery address (different city — not live traffic)'
+          : 'Simulated ETA based on distance + prep time (not live traffic)'
+      }
+    >
+      <Clock className={`h-3 w-3 ${isCrossCity ? 'text-[#B45309]' : 'text-[#D94E28]'}`} />
       {formatEta(minutes)}
     </span>
   );

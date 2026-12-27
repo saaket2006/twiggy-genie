@@ -81,7 +81,7 @@ export function Layout() {
               type="button"
               onClick={openDrawer}
               className="relative inline-flex items-center gap-2 rounded-xl border border-[#E8E0D5] bg-white px-3.5 py-2 text-sm font-semibold text-[#1C1917] transition hover:border-[#D94E28]/50 hover:bg-[#FDF0EB]"
-              aria-label={`Open cart (${itemCount} items)`}
+              aria-label={`Open cart (${itemCount} ${itemCount === 1 ? 'item' : 'items'})`}
             >
               <ShoppingBag className="h-4 w-4 text-[#D94E28]" />
               <span className="hidden sm:inline">Cart</span>

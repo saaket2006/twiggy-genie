@@ -106,11 +106,13 @@ export function DashboardPage() {
     return Array.from(set).sort();
   }, [restaurants]);
 
+  const defaultCity = user?.city || '';
   const hasActiveFilters = Boolean(
-    cuisine || debouncedSearch || openOnly || minRating || maxPriceBand || maxEta
+    city !== defaultCity || cuisine || debouncedSearch || openOnly || minRating || maxPriceBand || maxEta
   );
 
   function clearFilters() {
+    setCity(defaultCity);
     setSearch('');
     setDebouncedSearch('');
     setCuisine('');
