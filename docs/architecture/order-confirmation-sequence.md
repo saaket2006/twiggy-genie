@@ -10,7 +10,7 @@ sequenceDiagram
     participant Svc as commerce/service.py
     participant DB as Database
 
-    Note over User,DB: Stage 1 — Cart Update & Order Preview
+    Note over User,DB: Stage 1 - Cart Update & Order Preview
     User->>UI: "Order veg paneer biryani"
     UI->>API: add_to_cart(dish_id, qty)
     API->>Svc: Validate open restaurant, single-restaurant,\ndiet, allergens (NULL fails closed)
@@ -23,7 +23,7 @@ sequenceDiagram
     Svc-->>UI: {confirmation_id, expires_at, total, requires_budget_escalation}
     UI-->>User: Render OrderPreviewCard\n(wait for explicit user turn)
 
-    Note over User,DB: Stage 2 — Explicit User Confirmation & Atomic Placement
+    Note over User,DB: Stage 2 - Explicit User Confirmation & Atomic Placement
     alt User modifies cart before confirming
         User->>UI: "Make it two" / add/remove item
         UI->>API: update/add/remove cart item

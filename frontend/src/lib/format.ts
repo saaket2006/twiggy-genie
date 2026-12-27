@@ -12,7 +12,7 @@ export function formatPriceBand(band: number | null | undefined): string {
 
 export function formatEta(minutes: number | null | undefined): string {
   if (minutes === null || minutes === undefined || Number.isNaN(minutes)) {
-    return '—';
+    return '-';
   }
   const rounded = Math.round(minutes);
   if (rounded > 180) {
@@ -23,9 +23,9 @@ export function formatEta(minutes: number | null | undefined): string {
 }
 
 export function formatTimeRemaining(expiresAt: string | null | undefined, nowMs = Date.now()): string {
-  if (!expiresAt) return '—';
+  if (!expiresAt) return '-';
   const target = new Date(expiresAt).getTime();
-  if (Number.isNaN(target)) return '—';
+  if (Number.isNaN(target)) return '-';
   const diffSec = Math.max(0, Math.floor((target - nowMs) / 1000));
   const mins = Math.floor(diffSec / 60);
   const secs = diffSec % 60;

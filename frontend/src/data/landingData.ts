@@ -221,7 +221,7 @@ export const GENIE_SCENARIOS: GuardrailScenario[] = [
     profileTag: 'Veg · No peanut, tree nut · ₹400 budget',
     userPrompt: 'Spicy veg dinner in Bengaluru with no peanuts or tree nuts, under ₹400.',
     assistantReply:
-      'I found Mysore Masala Dosa at Chaat Hub 1 (4.7 rating, South Indian). It is vegetarian, spice level 4/5, and lists no peanut or tree nut allergens. With the ₹19 delivery fee, your preview total is ₹362 — ready for your confirmation before I place anything.',
+      'I found Mysore Masala Dosa at Chaat Hub 1 (4.7 rating, South Indian). It is vegetarian, spice level 4/5, and lists no peanut or tree nut allergens. With the ₹19 delivery fee, your preview total is ₹362 - ready for your confirmation before I place anything.',
     checks: [
       { label: 'Diet matched', detail: 'Vegetarian verified on D0001' },
       { label: 'Allergens cleared', detail: 'Excluded Rava Upma (contains tree nut)' },
@@ -242,7 +242,7 @@ export const GENIE_SCENARIOS: GuardrailScenario[] = [
     total: 362,
     budget: 400,
     requiresBudgetEscalation: false,
-    blockedNote: 'Filtered out: Rava Upma (D0003) — contains gluten, tree nut.',
+    blockedNote: 'Filtered out: Rava Upma (D0003) - contains gluten, tree nut.',
   },
   {
     id: 'jain-lunch',
@@ -251,7 +251,7 @@ export const GENIE_SCENARIOS: GuardrailScenario[] = [
     profileTag: 'Jain · ₹650 budget',
     userPrompt: 'Build a Jain-friendly lunch from Chaat Hub 1 under ₹650.',
     assistantReply:
-      'I paired Idli Sambar (₹286) and Medu Vada (₹343) from Chaat Hub 1 — both are flagged Jain-friendly with no listed allergens and mild spice (2/5). Your subtotal is ₹629, which qualifies for ₹0 delivery. Please review the preview and confirm when you are ready.',
+      'I paired Idli Sambar (₹286) and Medu Vada (₹343) from Chaat Hub 1 - both are flagged Jain-friendly with no listed allergens and mild spice (2/5). Your subtotal is ₹629, which qualifies for ₹0 delivery. Please review the preview and confirm when you are ready.',
     checks: [
       { label: 'Jain-friendly', detail: 'Verified on both D0005 and D0006' },
       { label: 'Zero delivery fee', detail: 'Subtotal ₹629 meets ₹600 threshold' },
@@ -383,7 +383,7 @@ export const HOW_IT_WORKS_STEPS = [
     number: '01',
     title: 'Tell Genie what you are craving',
     description:
-      'Describe your meal in plain language — cuisine, spice tolerance, delivery time, or budget — and Genie reads it alongside your saved profile.',
+      'Describe your meal in plain language - cuisine, spice tolerance, delivery time, or budget - and Genie reads it alongside your saved profile.',
   },
   {
     number: '02',

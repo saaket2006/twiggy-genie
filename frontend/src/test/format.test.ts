@@ -25,7 +25,7 @@ describe('format helpers', () => {
 
   it('formats ETA and spice labels', () => {
     expect(formatEta(28)).toBe('28 min');
-    expect(formatEta(undefined)).toBe('—');
+    expect(formatEta(undefined)).toBe('-');
     expect(spiceLabel(0)).toBe('No heat');
     expect(spiceLabel(4)).toBe('Spicy');
     expect(spiceLabel(5)).toBe('Fiery');

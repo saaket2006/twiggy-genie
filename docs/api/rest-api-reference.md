@@ -60,7 +60,7 @@ Source: [`backend/app/api/restaurants.py`](../../backend/app/api/restaurants.py)
 | Method | Path | Auth | Query Parameters |
 |---|---|---|---|
 | `GET` | `/api/restaurants` | Bearer | `city`, `cuisine`, `query`, `min_rating` (`0–5`), `max_price_band` (`1–4`), `open_only`, `max_eta_minutes` (`>= 1`) |
-| `GET` | `/api/restaurants/{restaurant_id}` | Bearer | — |
+| `GET` | `/api/restaurants/{restaurant_id}` | Bearer | - |
 | `GET` | `/api/restaurants/{restaurant_id}/menu` | Bearer | `veg_only`, `jain_only`, `max_spice` (`0–5`), `max_price` (`>= 1`), `exclude_allergens` (CSV), `include_filtered_out` |
 
 ---

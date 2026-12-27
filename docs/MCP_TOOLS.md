@@ -1,4 +1,4 @@
-# Twiggy Genie — Remote MCP Server Tools
+# Twiggy Genie - Remote MCP Server Tools
 
 The Twiggy Genie backend exposes a remote **Model Context Protocol (MCP)** server over **Streamable HTTP** at:
 

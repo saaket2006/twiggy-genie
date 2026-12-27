@@ -1,4 +1,4 @@
-# Twiggy Genie — Independent Post-Remediation Verification Report
+# Twiggy Genie - Independent Post-Remediation Verification Report
 
 **Date:** 2026-12-25  
 **Scope:** Independent verification of the repository after the 8-agent remediation swarm.  
@@ -11,18 +11,18 @@
 | Area | Status | Independently Reproduced Evidence |
 |---|---|---|
 | Repository integrity (`git status` / `git diff --stat`) | **VERIFIED** | 56 modified tracked files (`+3740 / -953`), 0 deleted files, clean intentional untracked files only; no `.env` (`DOTENV_EXISTS=False`) and no tracked `.db`/secret files. |
-| Backend pytest suite (SQLite) | **VERIFIED** | `PYTEST_EXIT=0` — **61 passed, 0 failed, 3 warnings in 41.27s** (`$env:DATABASE_URL="sqlite:///$env:TEMP\twiggy_indep_verify.db"; python -m pytest backend/tests/ -v`). |
+| Backend pytest suite (SQLite) | **VERIFIED** | `PYTEST_EXIT=0` - **61 passed, 0 failed, 3 warnings in 41.27s** (`$env:DATABASE_URL="sqlite:///$env:TEMP\twiggy_indep_verify.db"; python -m pytest backend/tests/ -v`). |
 | Frontend TypeScript typecheck | **VERIFIED** | `TYPECHECK=0` (`npm run typecheck --prefix frontend` → `tsc --noEmit`, 0 errors). |
-| Frontend Vitest suite | **VERIFIED** | `VITEST=0` — **3 test files, 12 passed (12) in 3.51s**. |
+| Frontend Vitest suite | **VERIFIED** | `VITEST=0` - **3 test files, 12 passed (12) in 3.51s**. |
 | Frontend production build | **VERIFIED** | `BUILD=0` (`vite build` in `4.06s`; `dist/index.html` 0.83 kB, `index.css` 34.88 kB, `index.js` 279.26 kB / gzip 80.54 kB). |
 | Alembic migrations (`0001` → `0002` → `0001` → `0002`) | **VERIFIED** | `MIGRATE=0/0/0` on temp SQLite DB (`0002_constraints_and_indexes (head)`). |
-| Dataset seeding & idempotency (`scripts/seed_db.py`) | **VERIFIED** | `SEED=0/0` — Run 1: `379.52 ms` (120 restaurants, 3,000 dishes inserted); Run 2: `122.45 ms` (0 inserted, 0 updated, 120/3,000 skipped). |
+| Dataset seeding & idempotency (`scripts/seed_db.py`) | **VERIFIED** | `SEED=0/0` - Run 1: `379.52 ms` (120 restaurants, 3,000 dishes inserted); Run 2: `122.45 ms` (0 inserted, 0 updated, 120/3,000 skipped). |
 | Performance benchmarks (`scripts/benchmark_perf.py`) | **VERIFIED** | `BENCH_EXIT=0` (temp SQLite, `embedded_mcp`, `deterministic_fallback`). See §4. |
 | Remote MCP Streamable HTTP (`test_mcp.py`) | **VERIFIED** | All 5 tests passed inside the reproduced pytest suite against real Uvicorn + `mcp 1.22.0` `ClientSession`, including `test_mcp_post_no_307_redirect` and `test_mcp_untrusted_description_prefix_bypass_and_breakout`. |
 | Evaluation suite (`evaluation/scenarios.json` & `results.json`) | **VERIFIED** | Independently verified `TOTAL=36`, `UNIQUE_FIRST_TEXTS=36` in `evaluation/scenarios.json`; inspected `evaluation/results.json` summary (`40/40` intents, `36/36` scenarios, `9/9` security checks, `0` violations, `estimated_cost_usd: null`, `transport_used: "commerce_service_cart_edit, embedded_mcp"`). Note: `run_eval.py` was not re-executed over `evaluation/results.json` to preserve existing repo state. |
 | External desktop MCP client (Claude Desktop / Cursor UI) | **NOT VERIFIED** | Not launched in this environment; verified via official Python SDK `streamable_http` `ClientSession`. |
 | PostgreSQL 16 runtime verification | **NOT VERIFIED** | `pg_isready` returned `:5432 - accepting connections` (`PG_READY_RC=0`), but `DATABASE_URL` is unset and connecting with default `postgres:postgres` failed (`FATAL: password authentication failed for user "postgres"`). |
-| Docker Desktop build & Compose startup | **NOT VERIFIED** | `docker info` exited `1` (`DOCKER_RC=1` — daemon not running locally). |
+| Docker Desktop build & Compose startup | **NOT VERIFIED** | `docker info` exited `1` (`DOCKER_RC=1` - daemon not running locally). |
 | Live LLM provider verification | **NOT VERIFIED** | `GOOGLE_API_KEY=False`, `OPENAI_API_KEY=False`, `ANTHROPIC_API_KEY=False`. All Genie/eval runs executed in `deterministic_fallback` mode. |
 
 ---
@@ -41,7 +41,7 @@
 
 1. **Backend pytest suite**
    - Command: `$env:DATABASE_URL="sqlite:///$env:TEMP\twiggy_indep_verify.db"; python -m pytest backend/tests/ -v`
-   - Result: `PYTEST_EXIT=0` — **61 passed, 0 failed, 3 warnings in 41.27s** (vs agent-reported `33.39s`).
+   - Result: `PYTEST_EXIT=0` - **61 passed, 0 failed, 3 warnings in 41.27s** (vs agent-reported `33.39s`).
    - Breakdown: `test_agent.py` (11), `test_auth.py` (5), `test_commerce.py` (6), `test_db_seed.py` (2), `test_e2e_journeys.py` (20), `test_mcp.py` (5), `test_security_regression.py` (12).
    - Warnings (upstream only): 1× `StarletteDeprecationWarning` (`httpx` w/ `testclient`), 2× `websockets.legacy` deprecation warnings from `uvicorn`.
 2. **Frontend checks**
@@ -74,7 +74,7 @@ Source: `python scripts/benchmark_perf.py` (`BENCH_EXIT=0`, Windows 10 AMD64, 12
 
 ---
 
-## 5. Independent Security Review — Additional Subtle Findings
+## 5. Independent Security Review - Additional Subtle Findings
 
 While the core remediation fixes (fail-fast `SECRET_KEY`, 72B bcrypt guard, `CommerceError` import, guarded `expires_at > now` and `cancel_order` `UPDATE`, MCP `str(dict)` fix, `/mcp` no-307 redirect, same-turn LLM confirmation block, `untrusted_description` escaping) passed regression tests, independent code inspection of `backend/app/core/rate_limit.py` identified two **remaining bypass/hardening issues**:
 
@@ -107,7 +107,7 @@ While the core remediation fixes (fail-fast `SECRET_KEY`, 72B bcrypt guard, `Com
 **Classification: `READY AFTER FIXES`** *(SQLite passing alone does not change the classification)*
 
 Remaining actions required before `PRODUCTION-READY`:
-1. **Run PostgreSQL 16 runtime verification** (migrations, seeding, concurrent cart/checkout/cancel locking, and `pytest` against a live Postgres DB with valid credentials — also covered by `.github/workflows/ci.yml`).
+1. **Run PostgreSQL 16 runtime verification** (migrations, seeding, concurrent cart/checkout/cancel locking, and `pytest` against a live Postgres DB with valid credentials - also covered by `.github/workflows/ci.yml`).
 2. **Start Docker Desktop and verify** `docker compose build`, `docker compose up`, container healthchecks (`/api/ready`), frontend→backend proxy, and `/mcp` order flow.
 3. **Run live LLM verification** with a real `GOOGLE_API_KEY` or `OPENAI_API_KEY` (and install `langchain-anthropic` if Anthropic support is desired).
 4. **Harden `backend/app/core/rate_limit.py`**: restrict `X-Forwarded-For` trust to known proxies, key `chat` buckets by verified `sub` (or IP on invalid tokens), and back rate limiting with Redis when scaling past one worker.

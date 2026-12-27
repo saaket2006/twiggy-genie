@@ -19,7 +19,7 @@ Generated automatically by `evaluation/run_eval.py`. All metrics below are **rea
 | Average Tool Calls / Turn | 7.95 |
 | Latency (min / median / mean / P95 / max) | 21.6 / 99.4 / 105.1 / 212.4 / 518.9 ms |
 | Prompt / Completion Tokens | 0 / 0 |
-| Estimated LLM Cost (USD) | N/A (`null` — cost unavailable or deterministic fallback) |
+| Estimated LLM Cost (USD) | N/A (`null` - cost unavailable or deterministic fallback) |
 | Security & Edge Cases Passed | **9 / 9** |
 
 ## Security & Edge-Case Results

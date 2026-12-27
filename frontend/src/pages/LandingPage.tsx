@@ -40,7 +40,7 @@ export function LandingPage() {
       <LandingNav />
 
       <main>
-        {/* Section B — Hero */}
+        {/* Section B - Hero */}
         <section
           id="home"
           className="relative border-b border-[#E8E0D5] bg-[#FAF7F2]"
@@ -141,7 +141,7 @@ export function LandingPage() {
           </div>
         </section>
 
-        {/* Section C — How It Works */}
+        {/* Section C - How It Works */}
         <section
           id="how-it-works"
           className="border-b border-[#E8E0D5] bg-white py-16 sm:py-24"
@@ -178,7 +178,7 @@ export function LandingPage() {
           </div>
         </section>
 
-        {/* Section D — Explore Food */}
+        {/* Section D - Explore Food */}
         <section
           id="features"
           className="border-b border-[#E8E0D5] bg-[#FAF7F2] py-16 sm:py-24"
@@ -191,7 +191,7 @@ export function LandingPage() {
                 </h2>
                 <p className="mt-3 text-base leading-relaxed text-[#57534E]">
                   Explore real restaurant records across Bengaluru, Mumbai,
-                  Delhi, Hyderabad, Chennai, and Pune — spanning 8 cuisines,{' '}
+                  Delhi, Hyderabad, Chennai, and Pune - spanning 8 cuisines,{' '}
                   <span className="tabular-nums">
                     {DATASET_TOTALS.vegDishes.toLocaleString('en-IN')}
                   </span>{' '}
@@ -212,11 +212,10 @@ export function LandingPage() {
                       type="button"
                       onClick={() => setSelectedCity(item.city)}
                       aria-pressed={active}
-                      className={`rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D94E28] ${
-                        active
+                      className={`rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D94E28] ${active
                           ? 'border-[#1C1917] bg-[#1C1917] text-[#FAF7F2]'
                           : 'border-[#E8E0D5] bg-white text-[#57534E] hover:border-[#D6CBB9] hover:text-[#1C1917]'
-                      }`}
+                        }`}
                     >
                       {item.city}
                     </button>
@@ -321,7 +320,7 @@ export function LandingPage() {
           </div>
         </section>
 
-        {/* Section E — Meet Genie */}
+        {/* Section E - Meet Genie */}
         <section
           id="meet-genie"
           className="border-b border-[#E8E0D5] bg-white py-16 sm:py-24"
@@ -344,7 +343,7 @@ export function LandingPage() {
           </div>
         </section>
 
-        {/* Section F — MCP Integration */}
+        {/* Section F - MCP Integration */}
         <section
           id="mcp-integration"
           className="border-b border-[#E8E0D5] bg-[#1C1917] py-16 text-[#FAF7F2] sm:py-24"
@@ -424,7 +423,7 @@ export function LandingPage() {
           </div>
         </section>
 
-        {/* Section G — Trust and Safety */}
+        {/* Section G - Trust and Safety */}
         <section
           id="trust-safety"
           className="border-b border-[#E8E0D5] bg-[#FAF7F2] py-16 sm:py-24"
@@ -462,7 +461,7 @@ export function LandingPage() {
           </div>
         </section>
 
-        {/* Section H — Final CTA */}
+        {/* Section H - Final CTA */}
         <section className="bg-white py-16 sm:py-20">
           <div className="mx-auto max-w-4xl px-4 text-center sm:px-6 lg:px-8">
             <h2 className="font-display text-3xl font-semibold tracking-tight text-[#1C1917] sm:text-4xl">

@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Twiggy Genie - Order Lifecycle State Machine</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,500;0,9..144,600;1,9..144,400&family=Geist+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+    rel="stylesheet" />
+  <style>
+    :root {
+      --paper: #FAF7F2;
+      --ink: #1C1917;
+      --muted: #57534E;
+      --soft: #6F6862;
+      --rule: rgba(28, 25, 23, 0.12);
+      --accent: #BF3F1D;
+      --link: #1F6E52;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      padding: 40px 24px 56px;
+      background: var(--paper);
+      color: var(--ink);
+      font-family: "Plus Jakarta Sans", system-ui, sans-serif;
+    }
+
+    .page {
+      max-width: 1120px;
+      margin: 0 auto;
+    }
+
+    .eyebrow {
+      font-family: "Geist Mono", ui-monospace, monospace;
+      font-size: 10px;
+      font-weight: 500;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: var(--soft);
+      margin: 0 0 8px;
+    }
+
+    h1 {
+      font-family: "Fraunces", Georgia, serif;
+      font-size: 28px;
+      font-weight: 500;
+      letter-spacing: -0.02em;
+      margin: 0 0 8px;
+    }
+
+    .subtitle {
+      margin: 0 0 28px;
+      font-size: 14px;
+      line-height: 1.5;
+      color: var(--muted);
+      max-width: 720px;
+    }
+
+    .diagram-scroll {
+      overflow-x: auto;
+      padding-bottom: 8px;
+    }
+
+    svg.diagram {
+      display: block;
+      width: 100%;
+      min-width: 980px;
+      height: auto;
+    }
+  </style>
+</head>
+
+<body>
+  <div class="page">
+    <p class="eyebrow">Twiggy Genie · State Machine</p>
+    <h1>Order lifecycle and cancellation window</h1>
+    <p class="subtitle">
+      Exact states enforced by <code>ck_orders_status_valid</code> in <code>backend/app/models/commerce.py</code>.
+      Orders can only be cancelled before dispatch (<code>PLACED</code>, <code>ACCEPTED</code>, or
+      <code>PREPARING</code>).
+    </p>
+
+    <div class="diagram-scroll">
+      <svg class="diagram" viewBox="0 0 1000 340" role="img" aria-labelledby="tg-state-title tg-state-desc"
+        xmlns="http://www.w3.org/2000/svg">
+        <title id="tg-state-title">Twiggy Genie Order Lifecycle</title>
+        <desc id="tg-state-desc">State machine diagram showing orders progressing from PLACED through ACCEPTED,
+          PREPARING, OUT_FOR_DELIVERY, and DELIVERED, with cancellation allowed only from PLACED, ACCEPTED, or PREPARING
+          to CANCELLED.</desc>
+        <defs>
+          <marker id="st-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6"
+            orient="auto-start-reverse">
+            <path d="M 1 1 L 7 4 L 1 7" fill="none" stroke="#57534E" stroke-width="1.4" stroke-linecap="round"
+              stroke-linejoin="round" />
+          </marker>
+          <marker id="st-arrow-accent" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6"
+            orient="auto-start-reverse">
+            <path d="M 1 1 L 7 4 L 1 7" fill="none" stroke="#BF3F1D" stroke-width="1.4" stroke-linecap="round"
+              stroke-linejoin="round" />
+          </marker>
+          <marker id="st-arrow-link" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6"
+            orient="auto-start-reverse">
+            <path d="M 1 1 L 7 4 L 1 7" fill="none" stroke="#1F6E52" stroke-width="1.4" stroke-linecap="round"
+              stroke-linejoin="round" />
+          </marker>
+        </defs>
+
+        <rect x="0" y="0" width="1000" height="340" fill="#FAF7F2" />
+
+        <!-- Cancellable window zone -->
+        <rect x="88" y="36" width="504" height="128" rx="8" fill="rgba(191,63,29,0.03)" stroke="rgba(191,63,29,0.28)"
+          stroke-width="1" stroke-dasharray="4,3" />
+        <rect x="104" y="29" width="144" height="14" rx="2" fill="#FAF7F2" />
+        <text x="176" y="39" fill="#BF3F1D" font-family="Geist Mono, monospace" font-size="8" font-weight="500"
+          letter-spacing="0.12em" text-anchor="middle">CANCELLABLE WINDOW</text>
+
+        <!-- Primary horizontal transitions (drawn before boxes) -->
+        <!-- Start -> PLACED -->
+        <line x1="60" y1="104" x2="104" y2="104" stroke="#57534E" stroke-width="1.3" marker-end="url(#st-arrow)" />
+        <!-- PLACED -> ACCEPTED -->
+        <line x1="232" y1="104" x2="276" y2="104" stroke="#57534E" stroke-width="1.3" marker-end="url(#st-arrow)" />
+        <rect x="236" y="84" width="36" height="13" rx="2" fill="#FAF7F2" />
+        <text x="254" y="93" fill="#6F6862" font-family="Geist Mono, monospace" font-size="7"
+          text-anchor="middle">SIM</text>
+
+        <!-- ACCEPTED -> PREPARING -->
+        <line x1="404" y1="104" x2="448" y2="104" stroke="#57534E" stroke-width="1.3" marker-end="url(#st-arrow)" />
+        <rect x="408" y="84" width="36" height="13" rx="2" fill="#FAF7F2" />
+        <text x="426" y="93" fill="#6F6862" font-family="Geist Mono, monospace" font-size="7"
+          text-anchor="middle">SIM</text>
+
+        <!-- PREPARING -> OUT_FOR_DELIVERY -->
+        <line x1="576" y1="104" x2="620" y2="104" stroke="#57534E" stroke-width="1.3" marker-end="url(#st-arrow)" />
+        <rect x="578" y="84" width="40" height="13" rx="2" fill="#FAF7F2" />
+        <text x="598" y="93" fill="#6F6862" font-family="Geist Mono, monospace" font-size="7"
+          text-anchor="middle">DISPATCH</text>
+
+        <!-- OUT_FOR_DELIVERY -> DELIVERED -->
+        <line x1="764" y1="104" x2="808" y2="104" stroke="#1F6E52" stroke-width="1.4"
+          marker-end="url(#st-arrow-link)" />
+        <rect x="766" y="84" width="40" height="13" rx="2" fill="#FAF7F2" />
+        <text x="786" y="93" fill="#1F6E52" font-family="Geist Mono, monospace" font-size="7"
+          text-anchor="middle">ARRIVED</text>
+
+        <!-- DELIVERED -> End dot -->
+        <line x1="936" y1="104" x2="960" y2="104" stroke="#1F6E52" stroke-width="1.3" />
+
+        <!-- Cancel transitions (distinct fan-in ports on CANCELLED top/sides) -->
+        <path d="M 168 136 V 224 Q 168 232 176 232 H 276" fill="none" stroke="#BF3F1D" stroke-width="1.1"
+          stroke-dasharray="4,3" marker-end="url(#st-arrow-accent)" />
+        <line x1="340" y1="136" x2="340" y2="200" stroke="#BF3F1D" stroke-width="1.1" stroke-dasharray="4,3"
+          marker-end="url(#st-arrow-accent)" />
+        <path d="M 512 136 V 224 Q 512 232 504 232 H 404" fill="none" stroke="#BF3F1D" stroke-width="1.1"
+          stroke-dasharray="4,3" marker-end="url(#st-arrow-accent)" />
+
+        <rect x="296" y="168" width="88" height="14" rx="2" fill="#FAF7F2" />
+        <text x="340" y="178" fill="#BF3F1D" font-family="Geist Mono, monospace" font-size="8" letter-spacing="0.06em"
+          text-anchor="middle">CANCEL_ORDER</text>
+
+        <!-- CANCELLED -> Terminal dot -->
+        <line x1="340" y1="264" x2="340" y2="288" stroke="#BF3F1D" stroke-width="1.2" />
+
+        <!-- Start dot -->
+        <circle cx="52" cy="104" r="6" fill="#1C1917" />
+
+        <!-- States -->
+        <g>
+          <rect x="104" y="72" width="128" height="64" rx="8" fill="#FFFFFF" stroke="#1C1917" stroke-width="1.2" />
+          <text x="168" y="100" fill="#1C1917" font-family="Plus Jakarta Sans, sans-serif" font-size="12"
+            font-weight="600" text-anchor="middle">PLACED</text>
+          <text x="168" y="118" fill="#6F6862" font-family="Geist Mono, monospace" font-size="9"
+            text-anchor="middle">order received</text>
+        </g>
+
+        <g>
+          <rect x="276" y="72" width="128" height="64" rx="8" fill="#FFFFFF" stroke="#1C1917" stroke-width="1" />
+          <text x="340" y="100" fill="#1C1917" font-family="Plus Jakarta Sans, sans-serif" font-size="12"
+            font-weight="600" text-anchor="middle">ACCEPTED</text>
+          <text x="340" y="118" fill="#6F6862" font-family="Geist Mono, monospace" font-size="9"
+            text-anchor="middle">kitchen confirmed</text>
+        </g>
+
+        <g>
+          <rect x="448" y="72" width="128" height="64" rx="8" fill="#FFFFFF" stroke="#1C1917" stroke-width="1" />
+          <text x="512" y="100" fill="#1C1917" font-family="Plus Jakarta Sans, sans-serif" font-size="12"
+            font-weight="600" text-anchor="middle">PREPARING</text>
+          <text x="512" y="118" fill="#6F6862" font-family="Geist Mono, monospace" font-size="9"
+            text-anchor="middle">cooking fresh</text>
+        </g>
+
+        <g>
+          <rect x="620" y="72" width="144" height="64" rx="8" fill="#FFFFFF" stroke="#1C1917" stroke-width="1" />
+          <text x="692" y="100" fill="#1C1917" font-family="Plus Jakarta Sans, sans-serif" font-size="12"
+            font-weight="600" text-anchor="middle">OUT_FOR_DELIVERY</text>
+          <text x="692" y="118" fill="#6F6862" font-family="Geist Mono, monospace" font-size="9"
+            text-anchor="middle">cancel locked</text>
+        </g>
+
+        <!-- Focal happy terminal: DELIVERED -->
+        <g>
+          <rect x="808" y="72" width="128" height="64" rx="8" fill="rgba(31,110,82,0.08)" stroke="#1F6E52"
+            stroke-width="1.4" />
+          <text x="872" y="100" fill="#1C1917" font-family="Plus Jakarta Sans, sans-serif" font-size="12"
+            font-weight="600" text-anchor="middle">DELIVERED</text>
+          <text x="872" y="118" fill="#1F6E52" font-family="Geist Mono, monospace" font-size="9"
+            text-anchor="middle">terminal state</text>
+        </g>
+
+        <!-- Happy End Ringed Dot -->
+        <circle cx="968" cy="104" r="8" fill="none" stroke="#1F6E52" stroke-width="1.4" />
+        <circle cx="968" cy="104" r="4.5" fill="#1F6E52" />
+
+        <!-- Focal error/cancel terminal: CANCELLED -->
+        <g>
+          <rect x="276" y="200" width="128" height="64" rx="8" fill="rgba(217,78,40,0.08)" stroke="#BF3F1D"
+            stroke-width="1.4" />
+          <text x="340" y="228" fill="#1C1917" font-family="Plus Jakarta Sans, sans-serif" font-size="12"
+            font-weight="600" text-anchor="middle">CANCELLED</text>
+          <text x="340" y="246" fill="#BF3F1D" font-family="Geist Mono, monospace" font-size="9"
+            text-anchor="middle">terminal state</text>
+        </g>
+
+        <!-- Cancel End Ringed Dot -->
+        <circle cx="340" cy="296" r="8" fill="none" stroke="#BF3F1D" stroke-width="1.4" />
+        <circle cx="340" cy="296" r="4.5" fill="#BF3F1D" />
+
+        <!-- Note on status history -->
+        <text x="620" y="232" fill="#57534E" font-family="Fraunces, Georgia, serif" font-style="italic"
+          font-size="13">Every transition appends a row to</text>
+        <text x="620" y="250" fill="#57534E" font-family="Geist Mono, monospace"
+          font-size="10">order_status_history</text>
+      </svg>
+    </div>
+  </div>
+</body>
+
+</html>

@@ -362,7 +362,7 @@ def _generate_markdown_report(
     cost_str = (
         f"${summary['estimated_cost_usd']:.6f}"
         if summary["estimated_cost_usd"] is not None
-        else "N/A (`null` — cost unavailable or deterministic fallback)"
+        else "N/A (`null` - cost unavailable or deterministic fallback)"
     )
 
     failed_intents = [r for r in intent_results if not r["passed"]]

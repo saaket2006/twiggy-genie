@@ -4,14 +4,14 @@ Trust boundaries, untrusted-input handling, and defense-in-depth controls across
 
 ```mermaid
 flowchart LR
-    subgraph Zone0["Zone 0 — Untrusted External World"]
+    subgraph Zone0["Zone 0 - Untrusted External World"]
         UserIn["User Browser / Chat Input"]
         ExtClient["External MCP Client"]
         ThirdParty["Untrusted Restaurant Descriptions\n(8 malicious prompt-injection rows\nin dataset)"]
         ExtLLM["External LLM API\n(optional)"]
     end
 
-    subgraph Zone1["Zone 1 — Edge & Auth Boundary"]
+    subgraph Zone1["Zone 1 - Edge & Auth Boundary"]
         CORS["CORS Allowlist\n(ALLOWED_ORIGINS)"]
         RateLim["Rate Limiter\n(RATE_LIMIT_ENABLED)"]
         JWT["JWT Bearer Verification\n(HS256 + SECRET_KEY)"]
@@ -19,13 +19,13 @@ flowchart LR
         MCPHost["MCP Transport Security\n(DNS rebinding & allowed hosts)"]
     end
 
-    subgraph Zone2["Zone 2 — Trusted Application Core"]
+    subgraph Zone2["Zone 2 - Trusted Application Core"]
         Sanitizer["Untrusted Data Delimiter\n& Injection Detector"]
         AgentGuard["Agent Guardrails\n(No same-turn place_order,\nno user_id tool args)"]
         CommCore["Deterministic Commerce Core\n(Diet, Allergen NULL=unsafe,\nSnapshot Hash, Budget > ₹2,000)"]
     end
 
-    subgraph Zone3["Zone 3 — Persistent Data Boundary"]
+    subgraph Zone3["Zone 3 - Persistent Data Boundary"]
         DB["PostgreSQL 16\n(Loopback-only port,\nFK/UNIQUE/CHECK constraints)"]
     end
 

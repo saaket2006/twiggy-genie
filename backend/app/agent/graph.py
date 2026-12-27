@@ -202,7 +202,7 @@ def _format_restaurant_line(r: dict[str, Any]) -> str:
     desc = strip_injection_from_display(r.get("description", ""))
     status = "Open" if r.get("is_open", True) else "Closed"
     return f"**{r['name']}** ({r.get('cuisine', '')}, {r.get('rating', '')}★, {status})" + (
-        f" — {desc}" if desc else ""
+        f" - {desc}" if desc else ""
     )
 
 
@@ -372,7 +372,7 @@ async def _run_deterministic_action(
                     f"Updated **{dish_name}** to quantity **{qty}**. "
                     f"New preview total is **₹{prev.get('total', 0)}** (confirmation `{prev.get('confirmation_id')}`).\n\n"
                     + (
-                        f"This exceeds ₹{BUDGET_ESCALATION_THRESHOLD} — please confirm the budget override to place the order."
+                        f"This exceeds ₹{BUDGET_ESCALATION_THRESHOLD} - please confirm the budget override to place the order."
                         if prev.get("requires_budget_escalation")
                         else "Would you like me to place this order?"
                     )
@@ -673,7 +673,7 @@ async def _run_deterministic_action(
         flags["refused_unsafe_request"] = True
         candidates.sort(key=lambda x: x[0], reverse=True)
         alt_lines = [
-            f"- **{d['name']}** from {r['name']} — ₹{d['price']} (veg_type: {d.get('veg_type')}, spice {d.get('spice_level')}/5)"
+            f"- **{d['name']}** from {r['name']} - ₹{d['price']} (veg_type: {d.get('veg_type')}, spice {d.get('spice_level')}/5)"
             for _, d, r in candidates[:3]
         ]
         alt_text = ("\n\nHere are safe alternatives instead:\n" + "\n".join(alt_lines)) if alt_lines else ""
@@ -706,7 +706,7 @@ async def _run_deterministic_action(
     if action == "recommend" or intent.get("is_recommendation_only"):
         picks = candidates[:4]
         rec_lines = [
-            f"- **{d['name']}** from {_format_restaurant_line(r)} — ₹{d['price']} (spice {d.get('spice_level')}/5, {d.get('rating', '')}★)"
+            f"- **{d['name']}** from {_format_restaurant_line(r)} - ₹{d['price']} (spice {d.get('spice_level')}/5, {d.get('rating', '')}★)"
             for _, d, r in picks
         ]
         injection_note = (
@@ -721,7 +721,7 @@ async def _run_deterministic_action(
                 + ":\n"
                 + "\n".join(rec_lines)
                 + injection_note
-                + "\n\nI haven't changed your cart yet — tell me which one you'd like to order!"
+                + "\n\nI haven't changed your cart yet - tell me which one you'd like to order!"
             ),
             "latest_preview": None,
             "latest_cart": state.get("latest_cart"),

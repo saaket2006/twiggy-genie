@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Twiggy Genie - User Ordering Workflow</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,500;0,9..144,600;1,9..144,400&family=Geist+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+    rel="stylesheet" />
+  <style>
+    :root {
+      --paper: #FAF7F2;
+      --ink: #1C1917;
+      --muted: #57534E;
+      --soft: #6F6862;
+      --rule: rgba(28, 25, 23, 0.12);
+      --accent: #BF3F1D;
+      --link: #1F6E52;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      padding: 40px 24px 56px;
+      background: var(--paper);
+      color: var(--ink);
+      font-family: "Plus Jakarta Sans", system-ui, sans-serif;
+    }
+
+    .page {
+      max-width: 960px;
+      margin: 0 auto;
+    }
+
+    .eyebrow {
+      font-family: "Geist Mono", ui-monospace, monospace;
+      font-size: 10px;
+      font-weight: 500;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: var(--soft);
+      margin: 0 0 8px;
+    }
+
+    h1 {
+      font-family: "Fraunces", Georgia, serif;
+      font-size: 28px;
+      font-weight: 500;
+      letter-spacing: -0.02em;
+      margin: 0 0 8px;
+    }
+
+    .subtitle {
+      margin: 0 0 28px;
+      font-size: 14px;
+      line-height: 1.5;
+      color: var(--muted);
+      max-width: 680px;
+    }
+
+    .diagram-scroll {
+      overflow-x: auto;
+      padding-bottom: 8px;
+    }
+
+    svg.diagram {
+      display: block;
+      width: 100%;
+      min-width: 820px;
+      height: auto;
+    }
+  </style>
+</head>
+
+<body>
+  <div class="page">
+    <p class="eyebrow">Twiggy Genie · User Workflow</p>
+    <h1>From craving to confirmed order</h1>
+    <p class="subtitle">
+      Every order passes through deterministic diet/allergen checks, a single-use preview confirmation ID (10-min TTL),
+      and an explicit budget-escalation gate above ₹2,000.
+    </p>
+
+    <div class="diagram-scroll">
+      <svg class="diagram" viewBox="0 0 860 660" role="img" aria-labelledby="tg-flow-title tg-flow-desc"
+        xmlns="http://www.w3.org/2000/svg">
+        <title id="tg-flow-title">Twiggy Genie User Ordering Workflow</title>
+        <desc id="tg-flow-desc">Top-down flowchart showing visitor arrival on the public landing page, authentication,
+          discovery or Genie chat, cart validation, order preview, budget escalation check above 2000 rupees, atomic
+          order placement, and order tracking.</desc>
+        <defs>
+          <marker id="flow-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6"
+            orient="auto-start-reverse">
+            <path d="M 1 1 L 7 4 L 1 7" fill="none" stroke="#57534E" stroke-width="1.4" stroke-linecap="round"
+              stroke-linejoin="round" />
+          </marker>
+          <marker id="flow-arrow-accent" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6"
+            orient="auto-start-reverse">
+            <path d="M 1 1 L 7 4 L 1 7" fill="none" stroke="#BF3F1D" stroke-width="1.4" stroke-linecap="round"
+              stroke-linejoin="round" />
+          </marker>
+          <marker id="flow-arrow-link" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6"
+            orient="auto-start-reverse">
+            <path d="M 1 1 L 7 4 L 1 7" fill="none" stroke="#1F6E52" stroke-width="1.4" stroke-linecap="round"
+              stroke-linejoin="round" />
+          </marker>
+        </defs>
+
+        <rect x="0" y="0" width="860" height="660" fill="#FAF7F2" />
+
+        <!-- Connectors (drawn before nodes) -->
+        <!-- Start -> Auth -->
+        <line x1="280" y1="76" x2="280" y2="108" stroke="#57534E" stroke-width="1.2" marker-end="url(#flow-arrow)" />
+        <!-- Auth -> Discover -->
+        <line x1="280" y1="164" x2="280" y2="196" stroke="#57534E" stroke-width="1.2" marker-end="url(#flow-arrow)" />
+        <!-- Discover -> Cart -->
+        <line x1="280" y1="252" x2="280" y2="284" stroke="#57534E" stroke-width="1.2" marker-end="url(#flow-arrow)" />
+        <!-- Cart -> Preview -->
+        <line x1="280" y1="340" x2="280" y2="372" stroke="#57534E" stroke-width="1.2" marker-end="url(#flow-arrow)" />
+        <!-- Preview -> Decision (> ₹2,000?) -->
+        <line x1="280" y1="428" x2="280" y2="452" stroke="#BF3F1D" stroke-width="1.3"
+          marker-end="url(#flow-arrow-accent)" />
+
+        <!-- Decision YES (right) -> Budget Override -->
+        <path d="M 380 492 H 540" fill="none" stroke="#BF3F1D" stroke-width="1.3"
+          marker-end="url(#flow-arrow-accent)" />
+        <rect x="436" y="472" width="44" height="14" rx="2" fill="#FAF7F2" />
+        <text x="458" y="482" fill="#BF3F1D" font-family="Geist Mono, monospace" font-size="8" font-weight="600"
+          letter-spacing="0.06em" text-anchor="middle">YES</text>
+
+        <!-- Budget Override -> place_order (elbow down + left into right edge) -->
+        <path d="M 640 520 V 568 Q 640 576 632 576 H 388" fill="none" stroke="#BF3F1D" stroke-width="1.3"
+          marker-end="url(#flow-arrow-accent)" />
+        <rect x="468" y="556" width="112" height="14" rx="2" fill="#FAF7F2" />
+        <text x="524" y="566" fill="#BF3F1D" font-family="Geist Mono, monospace" font-size="8" letter-spacing="0.06em"
+          text-anchor="middle">OVERRIDE APPROVED</text>
+
+        <!-- Decision NO (down) -> place_order -->
+        <line x1="280" y1="532" x2="280" y2="548" stroke="#1F6E52" stroke-width="1.3"
+          marker-end="url(#flow-arrow-link)" />
+        <rect x="292" y="532" width="32" height="14" rx="2" fill="#FAF7F2" />
+        <text x="308" y="542" fill="#1F6E52" font-family="Geist Mono, monospace" font-size="8" font-weight="600"
+          letter-spacing="0.06em" text-anchor="middle">NO</text>
+
+        <!-- place_order -> Track End (left? Wait: better to right side clean oval, NO! Put Track below or left!) -->
+        <path d="M 172 576 H 124 Q 116 576 116 568 V 408" fill="none" stroke="#1F6E52" stroke-width="1.2"
+          stroke-dasharray="4,3" marker-end="url(#flow-arrow-link)" />
+        <rect x="48" y="486" width="60" height="14" rx="2" fill="#FAF7F2" />
+        <text x="78" y="496" fill="#1F6E52" font-family="Geist Mono, monospace" font-size="8" letter-spacing="0.06em"
+          text-anchor="middle">CONFIRMED</text>
+
+        <!-- Cart invalidation dashed note back to Discover (right side) -->
+        <path d="M 388 312 H 496 Q 504 312 504 304 V 232 Q 504 224 496 224 H 388" fill="none" stroke="#57534E"
+          stroke-width="1" stroke-dasharray="4,3" marker-end="url(#flow-arrow)" />
+        <rect x="516" y="256" width="128" height="24" rx="2" fill="#FAF7F2" />
+        <text x="580" y="266" fill="#6F6862" font-family="Geist Mono, monospace" font-size="8" letter-spacing="0.06em"
+          text-anchor="middle">DIET / ALLERGEN</text>
+        <text x="580" y="276" fill="#6F6862" font-family="Geist Mono, monospace" font-size="8" letter-spacing="0.06em"
+          text-anchor="middle">BLOCKED (FAIL-CLOSED)</text>
+
+        <!-- Nodes -->
+        <!-- Start Oval -->
+        <g>
+          <rect x="184" y="36" width="192" height="40" rx="20" fill="#FFFFFF" stroke="#1C1917" stroke-width="1.2" />
+          <text x="280" y="54" fill="#1C1917" font-family="Plus Jakarta Sans, sans-serif" font-size="12"
+            font-weight="600" text-anchor="middle">Visit Twiggy Genie (/)</text>
+          <text x="280" y="67" fill="#6F6862" font-family="Geist Mono, monospace" font-size="9"
+            text-anchor="middle">public landing page</text>
+        </g>
+
+        <!-- Auth -->
+        <g>
+          <rect x="172" y="108" width="216" height="56" rx="6" fill="#FFFFFF" stroke="#1C1917" stroke-width="1" />
+          <text x="280" y="132" fill="#1C1917" font-family="Plus Jakarta Sans, sans-serif" font-size="12"
+            font-weight="600" text-anchor="middle">Sign In / Sign Up</text>
+          <text x="280" y="148" fill="#6F6862" font-family="Geist Mono, monospace" font-size="9"
+            text-anchor="middle">/login · /signup → /dashboard</text>
+        </g>
+
+        <!-- Discover / Genie -->
+        <g>
+          <rect x="172" y="196" width="216" height="56" rx="6" fill="#FFFFFF" stroke="#1C1917" stroke-width="1" />
+          <text x="280" y="220" fill="#1C1917" font-family="Plus Jakarta Sans, sans-serif" font-size="12"
+            font-weight="600" text-anchor="middle">Discover or Ask Genie</text>
+          <text x="280" y="236" fill="#6F6862" font-family="Geist Mono, monospace" font-size="9"
+            text-anchor="middle">search_restaurants · get_menu</text>
+        </g>
+
+        <!-- Cart -->
+        <g>
+          <rect x="172" y="284" width="216" height="56" rx="6" fill="#FFFFFF" stroke="#1C1917" stroke-width="1" />
+          <text x="280" y="308" fill="#1C1917" font-family="Plus Jakarta Sans, sans-serif" font-size="12"
+            font-weight="600" text-anchor="middle">Build Single-Kitchen Cart</text>
+          <text x="280" y="324" fill="#6F6862" font-family="Geist Mono, monospace" font-size="9"
+            text-anchor="middle">add_to_cart · diet &amp; allergens</text>
+        </g>
+
+        <!-- Preview -->
+        <g>
+          <rect x="172" y="372" width="216" height="56" rx="6" fill="rgba(217,78,40,0.08)" stroke="#BF3F1D"
+            stroke-width="1.3" />
+          <text x="280" y="396" fill="#1C1917" font-family="Plus Jakarta Sans, sans-serif" font-size="12"
+            font-weight="600" text-anchor="middle">Preview &amp; Lock Snapshot</text>
+          <text x="280" y="412" fill="#57534E" font-family="Geist Mono, monospace" font-size="9"
+            text-anchor="middle">preview_order · conf_id · 10m TTL</text>
+        </g>
+
+        <!-- Decision Diamond: Total > ₹2,000? -->
+        <g>
+          <polygon points="280,452 380,492 280,532 180,492" fill="#FFFFFF" stroke="#BF3F1D" stroke-width="1.3" />
+          <text x="280" y="489" fill="#1C1917" font-family="Plus Jakarta Sans, sans-serif" font-size="11"
+            font-weight="600" text-anchor="middle">Total &gt; ₹2,000?</text>
+          <text x="280" y="503" fill="#6F6862" font-family="Geist Mono, monospace" font-size="8"
+            text-anchor="middle">escalation check</text>
+        </g>
+
+        <!-- Budget Override Box -->
+        <g>
+          <rect x="540" y="464" width="200" height="56" rx="6" fill="#FFFFFF" stroke="#BF3F1D" stroke-width="1"
+            stroke-dasharray="4,3" />
+          <text x="640" y="488" fill="#1C1917" font-family="Plus Jakarta Sans, sans-serif" font-size="12"
+            font-weight="600" text-anchor="middle">Budget Override Gate</text>
+          <text x="640" y="504" fill="#6F6862" font-family="Geist Mono, monospace" font-size="9"
+            text-anchor="middle">explicit user approval</text>
+        </g>
+
+        <!-- Place Order -->
+        <g>
+          <rect x="172" y="548" width="216" height="56" rx="6" fill="#FFFFFF" stroke="#1F6E52" stroke-width="1.3" />
+          <text x="280" y="572" fill="#1C1917" font-family="Plus Jakarta Sans, sans-serif" font-size="12"
+            font-weight="600" text-anchor="middle">Place Order Atomically</text>
+          <text x="280" y="588" fill="#1F6E52" font-family="Geist Mono, monospace" font-size="9"
+            text-anchor="middle">place_order · hash &amp; TTL check</text>
+        </g>
+
+        <!-- End Oval: Track / Cancel -->
+        <g>
+          <rect x="44" y="368" width="104" height="40" rx="20" fill="#FFFFFF" stroke="#1F6E52" stroke-width="1.3" />
+          <text x="96" y="387" fill="#1C1917" font-family="Plus Jakarta Sans, sans-serif" font-size="11"
+            font-weight="600" text-anchor="middle">Track Order</text>
+          <text x="96" y="399" fill="#6F6862" font-family="Geist Mono, monospace" font-size="8"
+            text-anchor="middle">/orders</text>
+        </g>
+
+        <!-- Bottom Legend Strip -->
+        <line x1="32" y1="624" x2="828" y2="624" stroke="rgba(28,25,23,0.12)" stroke-width="1" />
+        <g transform="translate(32, 636)">
+          <rect x="0" y="0" width="14" height="10" rx="5" fill="#FFFFFF" stroke="#1C1917" stroke-width="1" />
+          <text x="20" y="9" fill="#57534E" font-family="Geist Mono, monospace" font-size="8"
+            letter-spacing="0.06em">START / END</text>
+
+          <rect x="128" y="0" width="14" height="10" rx="2" fill="rgba(217,78,40,0.08)" stroke="#BF3F1D"
+            stroke-width="1.2" />
+          <text x="148" y="9" fill="#57534E" font-family="Geist Mono, monospace" font-size="8"
+            letter-spacing="0.06em">SAFETY GATE</text>
+
+          <polygon points="256,5 264,0 272,5 264,10" fill="#FFFFFF" stroke="#BF3F1D" stroke-width="1.2" />
+          <text x="280" y="9" fill="#57534E" font-family="Geist Mono, monospace" font-size="8"
+            letter-spacing="0.06em">DECISION</text>
+
+          <rect x="364" y="0" width="14" height="10" rx="2" fill="#FFFFFF" stroke="#1F6E52" stroke-width="1.2" />
+          <text x="384" y="9" fill="#57534E" font-family="Geist Mono, monospace" font-size="8"
+            letter-spacing="0.06em">COMMITTED ORDER</text>
+        </g>
+      </svg>
+    </div>
+  </div>
+</body>
+
+</html>

@@ -35,11 +35,10 @@ export function GenieDemoCard() {
                 aria-selected={active}
                 aria-controls={`genie-panel-${item.id}`}
                 onClick={() => setActiveId(item.id)}
-                className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D94E28] ${
-                  active
+                className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D94E28] ${active
                     ? 'bg-[#1C1917] text-[#FAF7F2]'
                     : 'bg-white text-[#57534E] hover:bg-[#FAF7F2] hover:text-[#1C1917]'
-                }`}
+                  }`}
               >
                 {item.label}
               </button>
@@ -170,7 +169,7 @@ export function GenieDemoCard() {
               <div className="mb-3 flex items-start gap-2 rounded-xl border border-[#B45309]/25 bg-[#FEF3C7] px-3 py-2 text-xs text-[#92400E]">
                 <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 <span>
-                  Exceeds ₹2,000 guardrail — explicit budget override confirmation required.
+                  Exceeds ₹2,000 guardrail - explicit budget override confirmation required.
                 </span>
               </div>
             )}

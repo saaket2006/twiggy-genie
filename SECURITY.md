@@ -1,4 +1,4 @@
-# Twiggy Genie — Security Model
+# Twiggy Genie - Security Model
 
 ## 1. Authentication & Authorization
 
